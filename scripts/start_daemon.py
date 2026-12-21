@@ -8,9 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
 log = open(os.path.join(ROOT, "logs", "mathquest.log"), "ab")
 env = dict(os.environ)
-env.setdefault("MATHQUEST_PORT", "8488")
-env.setdefault("MATHQUEST_NODE_NAME", "Kevins Server")
-env.setdefault("MATHQUEST_DB", os.path.join(ROOT, "data", "mathquest.db"))
+# .env (loaded by run.py) is the source of truth; don't pre-set app keys here.
 p = subprocess.Popen(
     [sys.executable, os.path.join(ROOT, "run.py")],
     cwd=ROOT,
