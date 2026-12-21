@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>MathQuest</Name>
+  <Repository>ghcr.io/kduchrow/mathquest:latest</Repository>
+  <Registry>https://ghcr.io/</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/kduchrow/MathQuest/issues</Support>
+  <Project>https://github.com/kduchrow/MathQuest</Project>
+  <Overview>MathQuest – gamifizierter Mathe-Trainer. Jeden Tag 3 Einheiten: Aufwärmen (Kopfrechnen), Gleichung (nach x auflösen) und eine Herausforderung über dem eigenen Level mit Erklärung. Punkte, Streak, Highscore; dezentral über Freundeserver. API-first, Web-UI und API auf Port 8488.</Overview>
+  <Category>GameServer: Tools:</Category>
+  <Icon>https://raw.githubusercontent.com/kduchrow/MathQuest/main/app/static/euler.svg</Icon>
+  <WebUI>http://[IP]:[PORT:8488]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/kduchrow/MathQuest/main/unraid/mathquest.xml</TemplateURL>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled>0</DateInstalled>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Web-UI / API Port" Target="8488" Default="8488" Mode="tcp" Description="HTTP-Port der Web-UI und JSON-API" Type="Port" Display="always" Required="true" Mask="false">8488</Config>
+  <Config Name="Daten" Target="/data" Default="/mnt/user/appdata/mathquest" Mode="rw" Description="Hier liegt die SQLite-Datenbank mathquest.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mathquest</Config>
+  <Config Name="Node-Name" Target="MATHQUEST_NODE_NAME" Default="Kevins Server" Mode="" Description="Name dieses Servers in der Highscore/Föderation" Type="Variable" Display="always" Required="true" Mask="false">Kevins Server</Config>
+  <Config Name="Node-URL" Target="MATHQUEST_NODE_URL" Default="https://math.duchrow.email" Mode="" Description="Öffentliche URL, wie sie in Freundeslisten erscheint" Type="Variable" Display="always" Required="false" Mask="false">https://math.duchrow.email</Config>
+  <Config Name="Zeitzone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Tageswechsel für Aufgaben und Streak" Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+  <Config Name="Wolfram|Alpha App-ID" Target="WOLFRAM_APP_ID" Default="" Mode="" Description="Optional: Quervergleich in der Challenge-Erklärung" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Bridge-Key" Target="MATHQUEST_BRIDGE_KEY" Default="" Mode="" Description="Shared Secret für Hermes-Cron-Bridge (X-Bridge-Key); leer = Bridge aus" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Bridge-User" Target="MATHQUEST_BRIDGE_USER" Default="kevin" Mode="" Description="Account, den die Chat-Bridge verwendet" Type="Variable" Display="always" Required="false" Mask="false">kevin</Config>
+  <Config Name="Admin-Key" Target="MATHQUEST_ADMIN_KEY" Default="" Mode="" Description="Optional: Guard für POST /api/v1/admin/announce" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Matrix-Bot (optional)" Target="MATHQUEST_MATRIX_ENABLED" Default="0" Mode="" Description="1 aktiviert den eingebauten Matrix-Bot (braucht zusätzlich Token/Passwort)" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+</Container>

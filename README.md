@@ -161,6 +161,44 @@ Das Image ist `python:3.12-slim`, läuft als Non-Root-User `mq` (UID 1000),
 Daten liegen im Volume `/data` (`MATHQUEST_DB=/data/mathquest.db`).
 `env_file: .env` reicht alle Einstellungen durch; der Port ist 8488.
 
+## Fertiges Image (GHCR) & Unraid
+
+Jeder Push auf `main` baut das Image über GitHub Actions (`.github/workflows/docker.yml`,
+erst Tests, dann Buildx) und schiebt es nach:
+
+```
+ghcr.io/kduchrow/mathquest:latest        # immer der letzte main-Stand
+ghcr.io/kduchrow/mathquest:<short-sha>   # Reproduzierbar
+ghcr.io/kduchrow/mathquest:v0.1.0        # Tag-Push (optional)
+```
+
+**Unraid (Template):** `unraid/mathquest.xml` im Repo. In Unraid:
+Docker → Add Container → Template aus URL laden
+(`https://raw.githubusercontent.com/kduchrow/MathQuest/main/unraid/mathquest.xml`),
+oder die Datei nach `/boot/config/plugins/dockerMan/templates-user/my-MathQuest.xml`
+kopieren und „Add Container" wählen. Wichtige Felder:
+
+- **Repository:** `ghcr.io/kduchrow/mathquest:latest`
+- **Port:** `8488` (Web-UI + API, WebUI-Button erscheint im Docker-Tab)
+- **Pfad:** `/data` → `/mnt/user/appdata/mathquest`
+- **Variablen:** `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL` (z. B. `https://math.duchrow.email`),
+  `TZ=Europe/Berlin`, optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`, `MATHQUEST_BRIDGE_USER`,
+  `MATHQUEST_MATRIX_ENABLED` (Default 0)
+
+**Updates:** Im Unraid Docker-Tab „Check for Updates" (Vergleich des Digest gegen
+`ghcr.io`). Für automatische Updates per „Docker Autoupdate"/CA-Plugin das gleiche Repo
+mit `:latest` angeben. Ein Löschen des Containers verliert nichts, solange `/data` auf
+`/mnt/user/appdata/mathquest` liegt (SQLite `mathquest.db` inkl. Konten, Punkte, Streak).
+
+**Daten umziehen** (z. B. von einer Testinstanz): `data/mathquest.db` in den
+`appdata`-Ordner kopieren, **vorher** Container stoppen, `MATHQUEST_BRIDGE_KEY`
+in der Unraid-Variable auf denselben Wert wie in der bisherigen `.env` setzen –
+der Hermes-Cron spricht die Bridge-API mit diesem Schlüssel an.
+
+Für die Chat-Bridge (Hermes-Cron) ist `MATHQUEST_BASE_URL` in der lokalen
+`/opt/data/mathquest/.env` setzbar, z. B. `http://<unraid-ip>:8488` – dann holt der
+08:00-Job die Aufgaben von der Unraid-Instanz statt von `127.0.0.1`.
+
 ## Bekannte PoC-Grenzen
 
 - Kein Passwort-Reset, keine E-Mail, keine Rate-Limits.

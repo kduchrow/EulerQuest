@@ -26,12 +26,13 @@ def load_env():
 def main():
     cfg = load_env()
     port = cfg.get("MATHQUEST_PORT", "8488")
+    base = cfg.get("MATHQUEST_BASE_URL", "").rstrip("/") or f"http://127.0.0.1:{port}"
     key = cfg.get("MATHQUEST_BRIDGE_KEY", "")
     if not key:
         print("🦉 Euler: MATHQUEST_BRIDGE_KEY fehlt in /opt/data/mathquest/.env")
         return
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/v1/bridge/tasks",
+        f"{base}/api/v1/bridge/tasks",
         data=b"{}",
         method="POST",
         headers={"Content-Type": "application/json", "X-Bridge-Key": key},

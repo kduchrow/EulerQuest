@@ -26,8 +26,9 @@ def load_env():
 def post(path, payload):
     cfg = load_env()
     port = cfg.get("MATHQUEST_PORT", "8488")
+    base = cfg.get("MATHQUEST_BASE_URL", "").rstrip("/") or f"http://127.0.0.1:{port}"
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}",
+        f"{base}{path}",
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
         headers={"Content-Type": "application/json", "X-Bridge-Key": cfg.get("MATHQUEST_BRIDGE_KEY", "")},

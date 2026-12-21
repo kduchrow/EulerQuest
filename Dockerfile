@@ -5,6 +5,11 @@ ENV PYTHONUNBUFFERED=1 \
     MATHQUEST_PORT=8488 \
     MATHQUEST_DB=/data/mathquest.db
 
+LABEL org.opencontainers.image.source="https://github.com/kduchrow/MathQuest" \
+      org.opencontainers.image.title="MathQuest" \
+      org.opencontainers.image.description="Gamified math trainer - 3 daily units, points, streak, federated leaderboard" \
+      org.opencontainers.image.licenses="MIT"
+
 WORKDIR /app
 COPY app ./app
 COPY run.py ./
