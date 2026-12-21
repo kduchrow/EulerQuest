@@ -657,6 +657,24 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(glob["scope"], "global")
         self.assertIn(name, [r["name"] for r in glob["leaderboard"]])
 
+    def test_friends_list_hides_peer_details_from_non_admins(self):
+        name, tok = self._user("frnd")
+        os.environ["MATHQUEST_ADMIN_USERS"] = name
+        try:
+            self.req("POST", "/api/v1/friends", {"name": "PeerX", "url": "http://127.0.0.1:9"}, token=tok)
+            st, data = self.req("GET", "/api/v1/friends", token=tok)
+            self.assertEqual(st, 200)
+            self.assertEqual(data["friends"][0]["url"], "http://127.0.0.1:9")
+            other, tok2 = self._user("frnd2")
+            st, data2 = self.req("GET", "/api/v1/friends", token=tok2)
+            self.assertEqual(st, 200)
+            self.assertTrue(data2["friends"])
+            self.assertNotIn("url", data2["friends"][0])
+            self.assertEqual(data2["friends"][0]["name"], "PeerX")
+            self.req("POST", "/api/v1/friends/remove", {"url": "http://127.0.0.1:9"}, token=tok)
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
     def test_retry_once_then_final(self):
         uname = "retry" + uuid.uuid4().hex[:5]
         uid = auth.register(uname, "geheim")

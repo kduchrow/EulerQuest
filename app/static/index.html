@@ -439,9 +439,10 @@ async function loadFriends() {
     const data = await api("/friends");
     const isAdmin = !!(STATE && STATE.me && STATE.me.user && STATE.me.user.is_admin);
     if ($("friendAddBox")) $("friendAddBox").classList.toggle("hidden", !isAdmin);
-    $("friendsList").innerHTML = (data.friends || []).map(f =>
-      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}${isAdmin ? ` <button class="ghost small" onclick="removeFriend('${escapeHtml(f.url)}')">Entfernen</button>` : ''}</div>`
-    ).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
+    $("friendsList").innerHTML = (data.friends || []).map(f => {
+      if (!isAdmin) return `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)}</div>`;
+      return `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')} <button class="ghost small" data-remove-url="${escapeHtml(f.url)}">Entfernen</button></div>`;
+    }).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
   } catch (e) { /* ignore */ }
 }
 
