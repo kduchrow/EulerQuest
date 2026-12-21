@@ -755,6 +755,79 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class PeerCacheTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+
+    def test_dead_peer_is_negatively_cached(self):
+        from app import engine
+        peer = {"name": "dead", "url": "http://127.0.0.1:9"}
+        calls = {"n": 0}
+        orig = engine._peer_get
+
+        def fake(_peer):
+            calls["n"] += 1
+            raise OSError("boom")
+
+        engine._peer_get = fake
+        try:
+            self.assertIsNone(engine.fetch_peer_export(peer))
+            self.assertIsNone(engine.fetch_peer_export(peer))
+            self.assertEqual(calls["n"], 1)
+        finally:
+            engine._peer_get = orig
+
+
+class PeerDataTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+        db.execute("DELETE FROM peers")
+
+    def tearDown(self):
+        db.execute("DELETE FROM peers")
+
+    def test_malformed_peer_export_does_not_crash_leaderboard(self):
+        from app import engine
+        engine.add_friend("hostile", "http://127.0.0.1:9")
+        hostile = {"node": {"name": "evil", "id": "x"}, "players": [
+            {"name": "<b>evil</b>", "points": "abc", "streak": None, "level_sum": "1e9"},
+            "not-a-dict",
+            {"name": ["list"], "points": {"a": 1}},
+        ]}
+        orig = engine.fetch_peer_export
+        engine.fetch_peer_export = lambda peer: hostile
+        try:
+            lb = engine.leaderboard(1, scope="global")
+            self.assertTrue(any(r["server"] == "evil" for r in lb), lb)
+            self.assertTrue(all(isinstance(r["points"], int) for r in lb))
+            self.assertTrue(any(r["name"] == "<b>evil</b>" for r in lb))
+        finally:
+            engine.fetch_peer_export = orig
+
+    def test_non_dict_export_is_rejected(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from app import engine
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = b'["not", "a", "dict"]'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        peer = {"name": "bad", "url": f"http://127.0.0.1:{srv.server_address[1]}"}
+        try:
+            self.assertIsNone(engine.fetch_peer_export(peer))
+        finally:
+            srv.shutdown()
+
 class SessionTests(unittest.TestCase):
     def test_session_ttl_and_logout(self):
         db.init_db()
