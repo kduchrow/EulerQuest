@@ -590,7 +590,7 @@ async function loadValidators() {
   try {
     const data = await api("/validators");
     $("validatorsList").innerHTML = (data.validators || []).map(v =>
-      `<div style="margin-bottom:4px">${v.self ? "🛡️" : "•"} <b>${escapeHtml(v.name)}</b> – ${v.credits} Credits <span class="muted">(${v.source === "local" ? "eigene" : v.source === "counted" ? "gezählt" : "gemeldet"}${v.attestations !== undefined ? ", " + v.attestations + " Belege" : ""})</span></div>`
+      `<div style="margin-bottom:4px">${v.self ? "🛡️" : "•"} <b>${escapeHtml(v.name)}</b> – ${v.credits} Credits <span class="muted">(${v.source === "local" ? "eigene" : v.source === "verified" ? "von uns geprüft" : "keine Belege von uns"}${v.attestations !== undefined ? ", " + v.attestations + " Belege" : ""})</span></div>`
     ).join("") || "–";
   } catch (e) { /* ignore */ }
 }
