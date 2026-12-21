@@ -253,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/register" and not _RL.allow(f"register:{_client_ip(self)}", 40, 60):
                 raise ApiError("Zu viele Registrierungen – bitte kurz warten", 429)
             if path == "/api/v1/register":
-                uid = auth.register(body.get("username"), body.get("password"))
+                uid = auth.register(body.get("username"), body.get("password"), bootstrap=body.get("bootstrap"))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
                 return self._send(200, {"token": auth.login(body.get("username"), body.get("password"))})
