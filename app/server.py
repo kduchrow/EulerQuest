@@ -279,7 +279,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
-        except Exception:  # noqa: BLE001 - never leak internals to clients
+        except ValueError as exc:
+            return self._send(400, {"error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
             return self._send(500, {"error": "Interner Serverfehler"})
 
