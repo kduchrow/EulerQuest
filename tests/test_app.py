@@ -775,6 +775,20 @@ class AdminNameTests(unittest.TestCase):
             os.environ.pop("MATHQUEST_ADMIN_USERS", None)
             os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
 
+class SessionTests(unittest.TestCase):
+    def test_session_ttl_and_logout(self):
+        db.init_db()
+        uname = "sess" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        tok = auth.issue_token(uid)
+        self.assertIsNotNone(auth.user_from_token(tok))
+        db.execute("UPDATE sessions SET created_at=? WHERE token=?", (db.now() - 40 * 86400, tok))
+        self.assertIsNone(auth.user_from_token(tok))
+        tok2 = auth.issue_token(uid)
+        self.assertIsNotNone(auth.user_from_token(tok2))
+        auth.revoke_token(tok2)
+        self.assertIsNone(auth.user_from_token(tok2))
+
 class PublicEndpointTests(unittest.TestCase):
     def test_checkpoint_validation_and_cap(self):
         from app import ledger as _ledger
