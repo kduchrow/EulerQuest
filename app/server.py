@@ -323,6 +323,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
                 return self._send(200, {"token": auth.login(uname, _text(body.get("password"), 200, coerce=False))})
+            if path == "/api/v1/logout":
+                auth.revoke_token(_bearer_token(self))
+                return self._send(200, {"logged_out": True})
             if path == "/api/v1/account/password":
                 user = _user_from_request(self)
                 auth.change_password(
