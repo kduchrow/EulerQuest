@@ -713,5 +713,25 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class HardeningTests(unittest.TestCase):
+    def test_register_rejects_unsafe_usernames(self):
+        for bad in ["<img src=x onerror=alert(1)>", "bob');alert(1)//", "a" * 25, "has space", "emoji😀", "UPPER-Bad!", ""]:
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                auth.register(bad, "geheim")
+        uid = auth.register("Anna-1_x", "geheim")
+        self.assertTrue(uid)
+        with self.assertRaises(ValueError):
+            auth.register("anna-1_x", "geheim")
+
+    def test_admin_ui_uses_data_attributes_not_inline_user_strings(self):
+        html = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "static", "index.html")).read()
+        self.assertNotIn("onclick=\"adminRename('", html)
+        self.assertNotIn("onclick=\"adminDelete('", html)
+        self.assertNotIn("onclick=\"adminSetPassword('", html)
+        self.assertNotIn("onclick=\"adminRestore('", html)
+        self.assertNotIn("onclick=\"removeFriend('", html)
+        self.assertIn('data-act="rename"', html)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
