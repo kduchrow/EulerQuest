@@ -169,14 +169,21 @@ def accept_receipt(payload):
     receipt = payload.get("receipt") if isinstance(payload.get("receipt"), dict) else {}
     evidence = payload.get("evidence") if isinstance(payload.get("evidence"), dict) else {}
     result = evaluate(receipt, evidence)
-    node_url = payload.get("node_url") or ""
+    node_url = str(payload.get("node_url") or "")[:200]
+    if result["valid"]:
+        # bound the stored strings: this endpoint is unauthenticated
+        for field in ("id", "username", "day", "hash"):
+            if len(str(receipt.get(field) or "")) > 120:
+                result["valid"] = False
+                result["errors"] = list(result.get("errors") or []) + ["feld zu lang"]
+                break
     if result["valid"]:
         try:
             db.execute(
                 "INSERT OR IGNORE INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) "
                 "VALUES(?,?,?,?,?,?,?)",
-                (str(receipt.get("id")), node_url, str(receipt.get("username")), str(receipt.get("day")),
-                 int(receipt.get("xp", 0)), str(receipt.get("hash")), db.now()),
+                (str(receipt.get("id"))[:120], node_url, str(receipt.get("username"))[:120],
+                 str(receipt.get("day"))[:40], int(receipt.get("xp", 0)), str(receipt.get("hash"))[:120], db.now()),
             )
         except Exception:  # noqa: BLE001 - duplicate attestation is fine
             pass
