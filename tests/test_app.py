@@ -171,6 +171,14 @@ class ApiTests(unittest.TestCase):
         self.assertIn("MathQuest", html)
         self.assertIn("Euler", html)
 
+    def test_security_headers_present(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(headers.get("x-frame-options"), "DENY")
+        self.assertEqual(headers.get("referrer-policy"), "no-referrer")
+        self.assertIn("default-src 'self'", headers.get("content-security-policy", ""))
+        self.assertIn("frame-ancestors 'none'", headers.get("content-security-policy", ""))
     def test_pwa_manifest_icons_and_service_worker(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/manifest.json", timeout=5) as resp:
             manifest = json.loads(resp.read().decode())
