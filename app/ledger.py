@@ -172,7 +172,8 @@ def accept_receipt(payload):
     if result["valid"]:
         try:
             db.execute(
-                "INSERT INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) VALUES(?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
                 (str(receipt.get("id")), node_url, str(receipt.get("username")), str(receipt.get("day")),
                  int(receipt.get("xp", 0)), str(receipt.get("hash")), db.now()),
             )
@@ -226,6 +227,10 @@ def verify_with_peers(receipt_id):
             (receipt_id, peer["url"], verdict, detail, db.now()),
         )
     _apply_status(receipt_id)
+    try:
+        maybe_checkpoint(publish=True, throttle_s=30)
+    except Exception as exc:  # noqa: BLE001 - checkpointing must never break grading
+        print("[ledger] checkpoint error:", exc)
     return db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
 
 
@@ -324,3 +329,153 @@ def confirmed_points_map():
         "SELECT user_id, COALESCE(SUM(xp),0) AS xp FROM receipts WHERE status='confirmed' GROUP BY user_id"
     )
     return {r["user_id"]: int(r["xp"]) for r in rows}
+
+
+# ---------------------------------------------------------------- credits
+# Witness credits: every receipt this node successfully attested counts once.
+# Capped per issuer day so two nodes cannot farm each other endlessly.
+
+CREDIT_DAILY_CAP = 20
+
+
+def credits_summary():
+    rows = db.query("SELECT day, COUNT(DISTINCT receipt_id) AS c FROM attested GROUP BY day")
+    credits = sum(min(int(r["c"]), CREDIT_DAILY_CAP) for r in rows)
+    total = db.one("SELECT COUNT(*) AS n FROM attested")["n"]
+    last = db.one("SELECT MAX(created_at) AS t FROM attested")["t"]
+    day_ago = db.now() - 86400
+    recent = db.one("SELECT COUNT(DISTINCT receipt_id) AS c FROM attested WHERE created_at >= ?", (day_ago,))["c"]
+    return {"credits": int(credits), "attestations": int(total), "credits_24h": int(recent), "last_at": last}
+
+
+# ---------------------------------------------------------------- checkpoints
+# The tip of the hash chain is the ledger head. A daily checkpoint pins that
+# head (seq, hash, counts) and peers store it -> later rewrites of history
+# contradict the head a peer notarised.
+
+
+def _today():
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    return _dt.datetime.now(ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))).strftime("%Y-%m-%d")
+
+
+def _chain_state():
+    last = db.one("SELECT seq, hash FROM receipts ORDER BY seq DESC LIMIT 1")
+    agg = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(xp), 0) AS xp FROM receipts")
+    return {
+        "seq": int(last["seq"]) if last else 0,
+        "tip_hash": last["hash"] if last else GENESIS,
+        "receipt_count": int(agg["n"]),
+        "total_xp": int(agg["xp"]),
+    }
+
+
+def local_checkpoints():
+    return db.query(
+        "SELECT day, seq, tip_hash, receipt_count, total_xp, created_at, published_at "
+        "FROM checkpoints ORDER BY day DESC"
+    )
+
+
+def maybe_checkpoint(publish=False, throttle_s=0):
+    """Upsert today's ledger head; optionally hand it to peers (notarisation)."""
+    state = _chain_state()
+    day = _today()
+    now = db.now()
+    # atomic upsert: several threads (receipt verification, manual publish) may race
+    db.execute(
+        "INSERT INTO checkpoints(day, seq, tip_hash, receipt_count, total_xp, created_at) VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(day) DO UPDATE SET seq=excluded.seq, tip_hash=excluded.tip_hash, "
+        "receipt_count=excluded.receipt_count, total_xp=excluded.total_xp, created_at=excluded.created_at",
+        (day, state["seq"], state["tip_hash"], state["receipt_count"], state["total_xp"], now),
+    )
+    cp = db.one("SELECT * FROM checkpoints WHERE day=?", (day,))
+    if publish:
+        _publish_checkpoint(cp, throttle_s=throttle_s)
+    return cp
+
+
+def _publish_checkpoint(cp, throttle_s=0):
+    peers = db.query("SELECT * FROM peers")
+    if not peers:
+        return 0
+    now = db.now()
+    key = "checkpoint_published:" + cp["day"]
+    if throttle_s:
+        last = db.get_meta(key)
+        last_hash = db.get_meta(key + ":hash")
+        if last and int(last) + throttle_s > now and last_hash == cp["tip_hash"]:
+            return 0
+    payload = {
+        "checkpoint": {
+            "day": cp["day"],
+            "seq": cp["seq"],
+            "tip_hash": cp["tip_hash"],
+            "receipt_count": cp["receipt_count"],
+            "total_xp": cp["total_xp"],
+            "created_at": cp["created_at"],
+        },
+        "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name"), "url": db.get_meta("node_url") or ""},
+    }
+    sent = 0
+    for peer in peers:
+        try:
+            _post_json(peer["url"].rstrip("/") + "/api/v1/checkpoint", payload, timeout=4)
+            sent += 1
+        except Exception:  # noqa: BLE001 - a dead peer must not block a checkpoint
+            pass
+    if sent:
+        db.execute("UPDATE checkpoints SET published_at=? WHERE day=?", (now, cp["day"]))
+        db.set_meta(key, str(now))
+        db.set_meta(key + ":hash", cp["tip_hash"])
+    return sent
+
+
+def accept_checkpoint(payload):
+    """Peer side: store a checkpoint another node sent us (notarisation)."""
+    cp = payload.get("checkpoint") or {}
+    node = payload.get("node") or {}
+    try:
+        day = str(cp["day"])
+        seq = int(cp["seq"])
+        tip = str(cp["tip_hash"])
+        count = int(cp["receipt_count"])
+        total = int(cp["total_xp"])
+    except (KeyError, TypeError, ValueError):
+        return {"stored": False, "error": "incomplete checkpoint"}
+    issuer = str(node.get("url") or node.get("id") or "")
+    db.execute(
+        "INSERT OR IGNORE INTO notarised(issuer_url, issuer_node_id, day, seq, tip_hash, receipt_count, total_xp, received_at) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (issuer, str(node.get("id") or ""), day, seq, tip, count, total, db.now()),
+    )
+    return {"stored": True}
+
+
+def notarised_public(limit=100):
+    return db.query(
+        "SELECT issuer_url, issuer_node_id, day, seq, tip_hash, receipt_count, total_xp, received_at "
+        "FROM notarised ORDER BY id DESC LIMIT ?",
+        (int(limit),),
+    )
+
+
+def reverify_all():
+    """Catch-up audit: send every own receipt to the peers (e.g. a newly added friend)."""
+    rows = db.query("SELECT id FROM receipts ORDER BY seq")
+    for row in rows:
+        try:
+            verify_with_peers(row["id"])
+        except Exception as exc:  # noqa: BLE001
+            print("[ledger] reverify error:", exc)
+    try:
+        maybe_checkpoint(publish=True)
+    except Exception as exc:  # noqa: BLE001
+        print("[ledger] checkpoint error:", exc)
+    return len(rows)
+
+
+def reverify_all_async():
+    threading.Thread(target=reverify_all, daemon=True).start()

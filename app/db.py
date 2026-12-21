@@ -129,6 +129,28 @@ CREATE TABLE IF NOT EXISTS attested (
     hash TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS checkpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL UNIQUE,
+    seq INTEGER NOT NULL,
+    tip_hash TEXT NOT NULL,
+    receipt_count INTEGER NOT NULL,
+    total_xp INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    published_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS notarised (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issuer_url TEXT NOT NULL,
+    issuer_node_id TEXT,
+    day TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    tip_hash TEXT NOT NULL,
+    receipt_count INTEGER NOT NULL,
+    total_xp INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    UNIQUE(issuer_url, day, tip_hash)
+);
 CREATE INDEX IF NOT EXISTS idx_lessons_user_day ON lessons(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_receipts_user_day ON receipts(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_tasks_lesson ON tasks(lesson_id, seq);
@@ -165,6 +187,10 @@ def init_db():
 
 def _migrate(conn):
     """Add columns that landed after the first schema version."""
+    try:
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_attested_unique ON attested(receipt_id, node_url)")
+    except Exception:  # noqa: BLE001 - legacy duplicates would block the index
+        pass
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
     if "served_at" not in cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN served_at INTEGER")

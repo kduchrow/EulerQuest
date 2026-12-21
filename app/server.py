@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 
 
 class ApiError(Exception):
@@ -155,6 +155,14 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path == "/api/v1/verify/attested":
                 return self._send(200, {"attested": ledger.attested_public(100)})
+            if path == "/api/v1/validators":
+                _user_from_request(self)
+                return self._send(200, {"validators": engine.validators(), "credit_daily_cap": ledger.CREDIT_DAILY_CAP})
+            if path == "/api/v1/checkpoints":
+                _user_from_request(self)
+                return self._send(200, {"local": ledger.local_checkpoints(), "notarised": ledger.notarised_public()})
+            if path == "/api/v1/checkpoints/notarised":
+                return self._send(200, {"notarised": ledger.notarised_public()})
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -230,6 +238,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"key": key, "meta": meta, "keys": auth.list_api_keys(user["id"])})
             if path == "/api/v1/verify/receipt":
                 return self._send(200, ledger.accept_receipt(body))
+            if path == "/api/v1/checkpoint":
+                return self._send(200, ledger.accept_checkpoint(body))
+            if path == "/api/v1/checkpoints":
+                _user_from_request(self)
+                cp = ledger.maybe_checkpoint(publish=True)
+                return self._send(200, {"checkpoint": cp, "local": ledger.local_checkpoints(), "notarised": ledger.notarised_public()})
+            if path == "/api/v1/ledger/reverify":
+                _user_from_request(self)
+                ledger.reverify_all_async()
+                return self._send(202, {"started": True})
             if path == "/api/v1/receipts/verify":
                 user = _user_from_request(self)
                 ledger.verify_pending(user["id"])

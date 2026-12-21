@@ -75,6 +75,11 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/ledger` | own receipts (hash chain, status, confirmations) |
 | GET | `/api/v1/verify/attested` | public: what this node has attested |
 | POST | `/api/v1/receipts/verify` | resubmit pending receipts to peers |
+| GET | `/api/v1/validators` | server leaderboard: witness credits (own + friend servers) |
+| POST | `/api/v1/ledger/reverify` | re-send every own receipt to all peers (catch-up audit) |
+| GET/POST | `/api/v1/checkpoints` | local ledger checkpoints / create + publish one now |
+| POST | `/api/v1/checkpoint` | public: a peer stores our checkpoint (notarisation) |
+| GET | `/api/v1/checkpoints/notarised` | public: checkpoints this node notarised for others |
 | POST | `/api/v1/bridge/tasks` | `X-Bridge-Key` → daily task text (cron bridge, no login) |
 | POST | `/api/v1/bridge/answer` | `X-Bridge-Key` → chat text through `chat.handle_chat`, `ignored` on small talk |
 | POST | `/api/v1/admin/announce` | `X-Admin-Key` → daily message to all Matrix users |
@@ -290,6 +295,34 @@ blockchain.
   peers could confirm; the hash chain only protects against later modification
   as long as peers keep their attestations (`attested`). Next step would be to
   gossip attestations between peers or mirror receipts into a public log.
+
+## Witness credits, catch-up audit & checkpoints
+
+**Witness credits (validator leaderboard).** Every valid attestation a server issues earns one
+credit. Credits are not self-claimed: `GET /api/v1/verify/attested` is a public list of the
+receipts a node verified, and another server counts them (`GET /api/v1/validators` →
+`source: "counted"`, falling back to `"claimed"` from the export if the peer is unreachable).
+Per issuer day the count is capped at `CREDIT_DAILY_CAP` (20) so two nodes cannot farm each other
+endlessly. `GET /api/v1/validators` merges the local node with all friend servers; the web UI
+shows the same list as “🛡️ Server-Credits” inside the highscore card.
+
+**New peer joins → catch-up audit.** Adding a friend (`POST /api/v1/friends`) triggers
+`ledger.reverify_all_async()`: every own receipt (including the ones that were `pending` because
+no peer existed back then) is sent to the peers for recomputation. Old receipts therefore become
+`confirmed` retroactively as soon as a witness is available. `POST /api/v1/ledger/reverify` repeats
+this manually. There is no need to “revalidate everything” from scratch: confirmation is per
+receipt and simply accrues more attestations over time.
+
+**Checkpoints (mini-blockchain without consensus).** The hash chain has a head
+(`seq`, `tip_hash`, `receipt_count`, `total_xp`). A daily checkpoint pins it in the local
+`checkpoints` table and is pushed to all peers (`POST /api/v1/checkpoint`), which store it in
+`notarised` (`GET /api/v1/checkpoints/notarised`). Since one hash commits to the whole history, a
+node that rewrites old receipts later contradicts the head a peer already notarised. Peers keep
+every distinct tip they have seen for a day, so the chain of checkpoints per day is visible too.
+
+Limits: credits are reputation only (no token, no money); sybil resistance relies on the per-day
+cap; checkpoint notarisation proves “this head existed at that time at this peer”, not that the
+work behind it was real — a pre-commit of tasks/time to peers would be the next step.
 
 ## Known PoC limits
 

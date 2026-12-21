@@ -285,6 +285,7 @@ def federation_export():
             "name": db.get_meta("node_name") or "lokal",
             "url": db.get_meta("node_url") or "",
         },
+        "validator": ledger.credits_summary(),
         "updated_at": db.now(),
         "players": [
             {
@@ -307,6 +308,8 @@ def add_friend(name, url):
     if db.one("SELECT id FROM peers WHERE url=?", (url,)):
         raise ValueError("Server ist schon in der Freundesliste")
     db.execute("INSERT INTO peers(name, url, added_at) VALUES(?,?,?)", (name or url, url, db.now()))
+    # catch-up audit: a new peer should also verify the receipts we already have
+    ledger.reverify_all_async()
     return db.query("SELECT name, url, last_seen, last_error FROM peers")
 
 
@@ -372,3 +375,47 @@ def fetch_peer_export(peer, cache_seconds=60):
     )
     db.set_meta(key, json.dumps({"export": data, "_cached_at": db.now()}))
     return data
+
+
+def validators(user_id=None):
+    """Server leaderboard: own witness credits + friends' credits (counted, not claimed)."""
+    import urllib.request
+
+    me = {
+        "name": db.get_meta("node_name") or "lokal",
+        "url": db.get_meta("node_url") or "",
+        "node_id": db.get_meta("node_id"),
+        "credits": ledger.credits_summary()["credits"],
+        "attestations": ledger.credits_summary()["attestations"],
+        "source": "local",
+        "self": True,
+    }
+    rows = [me]
+    for peer in list_friends():
+        url = peer["url"].rstrip("/")
+        credits = None
+        source = "counted"
+        try:
+            req = urllib.request.Request(url + "/api/v1/verify/attested", headers={"User-Agent": "MathQuest/0.3"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            entries = data.get("attested") or []
+            # the peer's public attestation list = receipts it verified
+            credits = len({e.get("receipt_id") for e in entries if e.get("receipt_id")})
+        except Exception:  # noqa: BLE001 - fall back to the peer's own export claim
+            source = "claimed"
+            try:
+                data = fetch_peer_export(peer)
+                credits = int(((data or {}).get("validator") or {}).get("credits", 0))
+            except Exception:  # noqa: BLE001
+                credits = None
+        rows.append({
+            "name": peer["name"],
+            "url": peer["url"],
+            "node_id": peer.get("node_id") or "",
+            "credits": credits if credits is not None else 0,
+            "source": source,
+            "self": False,
+        })
+    rows.sort(key=lambda r: (-int(r.get("credits") or 0), r["name"] or ""))
+    return rows

@@ -278,6 +278,20 @@ class LedgerTests(unittest.TestCase):
         # summary counts pending xp for the user
         self.assertGreaterEqual(ledger.summary(user["id"])["pending"], receipt["xp"])
 
+    def test_checkpoint_and_credits(self):
+        cp = ledger.maybe_checkpoint(publish=False)
+        self.assertEqual(len(cp["tip_hash"]), 64)
+        self.assertGreaterEqual(cp["seq"], 1)
+        self.assertGreaterEqual(cp["receipt_count"], 1)
+        res = ledger.accept_checkpoint({
+            "checkpoint": {"day": "2026-01-02", "seq": 2, "tip_hash": "a" * 64,
+                           "receipt_count": 2, "total_xp": 10},
+            "node": {"id": "abc", "url": "http://peer.test"},
+        })
+        self.assertTrue(res["stored"])
+        self.assertTrue(any(n["issuer_url"] == "http://peer.test" for n in ledger.notarised_public()))
+        self.assertIn("credits", ledger.credits_summary())
+
 
 class McpKeyTests(unittest.TestCase):
     @classmethod

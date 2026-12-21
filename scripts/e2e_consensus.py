@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""E2E for issue #2: two nodes, receipt creation + peer confirmation."""
+"""E2E for issue #2 + validator credits + catch-up audit + checkpoint notarisation."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,17 @@ def wait(base):
     raise RuntimeError("node not up: " + base)
 
 
+def wait_for(fn, what, timeout=15.0):
+    end = time.time() + timeout
+    last = None
+    while time.time() < end:
+        last = fn()
+        if last:
+            return last
+        time.sleep(0.25)
+    raise AssertionError(f"timeout waiting for {what}; last={last!r}")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="mqcons-")
     procs = []
@@ -41,6 +53,7 @@ def main():
             "MATHQUEST_DB": os.path.join(tmp, f"{name}.db"),
             "MATHQUEST_PORT": str(port),
             "MATHQUEST_NODE_NAME": f"node-{name}",
+            "MATHQUEST_NODE_URL": f"http://127.0.0.1:{port}",
             "MATHQUEST_MATRIX_ENABLED": "0",
         })
         log = open(os.path.join(tmp, f"{name}.log"), "w")
@@ -51,54 +64,86 @@ def main():
         wait(b)
         tok = req(a + "/api/v1/register", "POST", {"username": "alice", "password": "test1234"})["token"]
         h = {"Authorization": "Bearer " + tok}
-        req(a + "/api/v1/friends", "POST", {"name": "Node B", "url": b}, headers=h)
-
+        tok_b = req(b + "/api/v1/register", "POST", {"username": "bob", "password": "test1234"})["token"]
+        hb = {"Authorization": "Bearer " + tok_b}
         daily = req(a + "/api/v1/daily", headers=h)
-        import sqlite3
 
         con = sqlite3.connect(os.path.join(tmp, "a.db"))
+        answer_of = {}
         for lesson in daily["lessons"]:
             for task in lesson["tasks"]:
-                answer = con.execute(
+                answer_of[(lesson["id"], task["seq"])] = con.execute(
                     "SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"])
                 ).fetchone()[0]
-                res = req(a + "/api/v1/answer", "POST", {"lesson_id": lesson["id"], "answer": answer}, headers=h)
-                assert res["correct"], (lesson["kind"], task["prompt"], res)
         con.close()
 
-        # wait until every lesson receipt has been confirmed by node B
-        ledger = {"receipts": []}
-        for _ in range(60):
-            ledger = req(a + "/api/v1/ledger", headers=h)
-            if len(ledger["receipts"]) >= 3 and all(r["status"] == "confirmed" for r in ledger["receipts"]):
-                break
-            time.sleep(0.25)
-        me = req(a + "/api/v1/me", headers=h)
-        print("points:", me["points"], "confirmed:", me.get("confirmed_points"), "pending:", me.get("pending_points"), "receipts:", me.get("receipts"))
-        assert me["points"] > 0 and me.get("confirmed_points", 0) == me["points"], me
-        print("ledger receipts:", [(r["scope"], r["xp"], r["status"], r["confirmations"]) for r in ledger["receipts"]])
-        print("attestations:", ledger["attestations"])
-        assert all(r["status"] == "confirmed" for r in ledger["receipts"])
-        assert all(r["confirmations"] >= 1 for r in ledger["receipts"])
-        att = req(b + "/api/v1/verify/attested")
-        print("node B attested:", len(att["attested"]))
-        assert len(att["attested"]) >= len(ledger["receipts"])
+        def finish(lesson):
+            for task in lesson["tasks"]:
+                res = req(a + "/api/v1/answer", "POST",
+                          {"lesson_id": lesson["id"], "answer": answer_of[(lesson["id"], task["seq"])]}, headers=h)
+                assert res["correct"], (lesson["kind"], task["prompt"], res)
 
-        # Tampered XP must be refused by the peer
+        # 1) finish warm-up BEFORE any peer exists -> receipt stays pending
+        finish(daily["lessons"][0])
+        ledger = wait_for(lambda: (lambda d: d if d["receipts"] else None)(req(a + "/api/v1/ledger", headers=h)),
+                          "warmup receipt")
+        assert ledger["receipts"][0]["status"] == "pending", ledger["receipts"]
+        print("pending before peer:", ledger["receipts"][0]["scope"], ledger["receipts"][0]["xp"])
+
+        # 2) add node B as friend -> catch-up audit must confirm the old receipt
+        req(a + "/api/v1/friends", "POST", {"name": "Node B", "url": b}, headers=h)
+        ledger = wait_for(
+            lambda: (lambda d: d if d["receipts"] and d["receipts"][0]["status"] == "confirmed" else None)(
+                req(a + "/api/v1/ledger", headers=h)),
+            "catch-up confirmation of warmup receipt",
+        )
+        print("catch-up confirmed:", ledger["receipts"][0]["scope"], ledger["receipts"][0]["status"])
+
+        # 3) finish the rest -> confirmed by B as they happen
+        for lesson in daily["lessons"][1:]:
+            finish(lesson)
+        ledger = wait_for(
+            lambda: (lambda d: d if len(d["receipts"]) >= 3 and all(r["status"] == "confirmed" for r in d["receipts"]) else None)(
+                req(a + "/api/v1/ledger", headers=h)),
+            "all receipts confirmed",
+        )
+        me = req(a + "/api/v1/me", headers=h)
+        print("points:", me["points"], "confirmed:", me.get("confirmed_points"), "receipts:", me.get("receipts"))
+        assert me["points"] == me.get("confirmed_points") > 0, me
+
+        # 4) witness credits on B (it attested A's receipts)
+        vals = req(b + "/api/v1/validators", headers=hb)
+        print("validators on B:", [(v["name"], v["credits"], v["source"]) for v in vals["validators"]])
+        assert vals["validators"][0]["credits"] >= 3, vals
+
+        # A sees B's credits (counted from B's public attestation list)
+        vals_a = req(a + "/api/v1/validators", headers=h)
+        b_row = [v for v in vals_a["validators"] if not v["self"]][0]
+        print("peer B as seen from A:", b_row["credits"], b_row["source"])
+        assert b_row["credits"] >= 3 and b_row["source"] == "counted", b_row
+
+        # 5) checkpoint + notarisation by peer
+        cp = req(a + "/api/v1/checkpoints", "POST", {}, headers=h)["checkpoint"]
+        assert cp["seq"] > 0 and len(cp["tip_hash"]) == 64, cp
+        notarised = req(b + "/api/v1/checkpoints/notarised")["notarised"]
+        mine = [n for n in notarised if n["issuer_url"] == a]
+        print("B notarised checkpoints from A:", [(n["day"], n["seq"], n["total_xp"]) for n in mine])
+        assert mine and mine[0]["tip_hash"] == cp["tip_hash"], (mine, cp)
+
+        # 6) tampered XP is still refused
         r0 = ledger["receipts"][0]
-        # rebuild evidence from A's DB (evidence is not public; use direct sqlite read for the test)
-        import sqlite3 as sq
-        con = sq.connect(os.path.join(tmp, "a.db"))
+        con = sqlite3.connect(os.path.join(tmp, "a.db"))
         ev = json.loads(con.execute("SELECT evidence FROM receipts WHERE id=?", (r0["id"],)).fetchone()[0])
         con.close()
         body = {"receipt": {"id": r0["id"], "username": r0["username"], "day": r0["day"], "scope": r0["scope"],
-                            "engine_version": r0["engine_version"], "xp": r0["xp"] + 100, "created_at": r0["created_at"],
-                            "prev_hash": r0["prev_hash"], "hash": r0["hash"]}, "evidence": ev}
+                            "engine_version": r0["engine_version"], "xp": r0["xp"] + 100,
+                            "created_at": r0["created_at"], "prev_hash": r0["prev_hash"], "hash": r0["hash"]},
+                "evidence": ev}
         verdict = req(b + "/api/v1/verify/receipt", "POST", body)
-        print("tampered verdict:", verdict["valid"], verdict["errors"][:1])
         assert verdict["valid"] is False
+        print("tampered verdict:", verdict["valid"], verdict["errors"][:1])
 
-        print("CONSENSUS E2E OK")
+        print("CONSENSUS + CREDITS E2E OK")
     finally:
         for p, log in procs:
             p.terminate()

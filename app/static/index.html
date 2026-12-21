@@ -163,6 +163,9 @@
         <div class="lesson-title">🏆 Highscore</div>
         <p class="muted" style="font-size:13px">Dein Server plus Freundeserver.</p>
         <table class="lb" id="lbTable"></table>
+        <div class="lesson-title" style="margin-top:16px">🛡️ Server-Credits</div>
+        <p class="muted" style="font-size:13px">Witness-Credits: bestätigte Belege anderer Server (pro Tag gedeckelt).</p>
+        <div id="validatorsList" class="muted" style="font-size:13px">…</div>
       </div>
       <div class="card">
         <div class="lesson-title">Freundeserver</div>
@@ -245,6 +248,7 @@ async function refreshAll() {
     loadFriends();
     loadLeaderboard();
     loadKeys();
+    loadValidators();
   } catch (e) {
     if (String(e.message).includes("eingeloggt")) { logout(); }
     else { mood("Euler: „Hm, da ist was schiefgelaufen: " + e.message + "“"); }
@@ -379,6 +383,16 @@ async function loadKeys() {
       `<div class="muted" style="font-size:13px;margin-bottom:6px">${k.active ? "🟢" : "⚪"} <code>${escapeHtml(k.masked)}</code> ${escapeHtml(k.label || "")} · ${new Date(k.created_at * 1000).toLocaleDateString("de-DE")}${k.last_used_at ? " · zuletzt " + new Date(k.last_used_at * 1000).toLocaleString("de-DE") : ""}
         ${k.active ? `<button class="ghost small" onclick="rotateKey('${k.id}')">Neu</button> <button class="ghost small" onclick="revokeKey('${k.id}')">Widerrufen</button>` : ""}</div>`
     ).join("") || `<div class="muted" style="font-size:13px">Noch kein Key.</div>`;
+  } catch (e) { /* ignore */ }
+}
+
+
+async function loadValidators() {
+  try {
+    const data = await api("/validators");
+    $("validatorsList").innerHTML = (data.validators || []).map(v =>
+      `<div style="margin-bottom:4px">${v.self ? "🛡️" : "•"} <b>${escapeHtml(v.name)}</b> – ${v.credits} Credits <span class="muted">(${v.source === "local" ? "eigene" : v.source === "counted" ? "gezählt" : "gemeldet"}${v.attestations !== undefined ? ", " + v.attestations + " Belege" : ""})</span></div>`
+    ).join("") || "–";
   } catch (e) { /* ignore */ }
 }
 
