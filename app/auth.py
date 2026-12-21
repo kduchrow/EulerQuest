@@ -21,12 +21,20 @@ def check_password(password, digest, salt):
     return secrets.compare_digest(calc, digest)
 
 
+def reserved_admin_names():
+    """Usernames configured as admins must never be claimable by public registration."""
+    raw = os.environ.get("MATHQUEST_ADMIN_USERS", "")
+    return {name.strip().lower() for name in raw.split(",") if name.strip()}
+
+
 def register(username, password):
     username = (username or "").strip().lower()
     if not username or len(username) < 2:
         raise ValueError("Benutzername zu kurz (min. 2 Zeichen)")
     if not password or len(password) < 4:
         raise ValueError("Passwort zu kurz (min. 4 Zeichen)")
+    if username in reserved_admin_names():
+        raise ValueError("Benutzername nicht verfügbar")
     if db.one("SELECT id FROM users WHERE username=?", (username,)):
         raise ValueError("Benutzername schon vergeben")
     digest, salt = hash_password(password)

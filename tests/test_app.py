@@ -713,5 +713,20 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class AdminNameTests(unittest.TestCase):
+    def test_registration_cannot_claim_configured_admin_name(self):
+        db.init_db()
+        os.environ["MATHQUEST_ADMIN_USERS"] = "admin, boss"
+        try:
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("Boss", "geheim")
+            # a regular name still works
+            self.assertTrue(auth.register("normal" + uuid.uuid4().hex[:4], "geheim"))
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
