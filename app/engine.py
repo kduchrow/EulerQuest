@@ -256,8 +256,15 @@ def set_feedback(user_id, lesson_id, feedback):
         lesson = db.one("SELECT * FROM lessons WHERE id=? AND user_id=?", (lesson_id, user_id))
         if not lesson:
             raise ValueError("Lektion nicht gefunden")
-        db.execute("UPDATE lessons SET feedback=? WHERE id=?", (feedback, lesson_id))
         user = ensure_user_row(user_id)
+        if lesson["status"] != "done":
+            raise ValueError("Feedback erst nach Abschluss der Lektion")
+        if lesson["feedback"] == feedback:
+            # idempotent: repeating the same feedback never shifts the level twice
+            return {"kind": lesson["kind"], "next_level": user[_next_col(lesson["kind"])], "unchanged": True}
+        if lesson["feedback"]:
+            raise ValueError("Feedback wurde für diese Lektion schon abgegeben")
+        db.execute("UPDATE lessons SET feedback=? WHERE id=?", (feedback, lesson_id))
         cur_level = user[_next_col(lesson["kind"])]
         if feedback == "easy":
             new_level = min(generators.MAX_LEVEL, cur_level + 1)
