@@ -523,9 +523,13 @@ def fetch_peer_export(peer, cache_seconds=60):
 
 
 def validators(user_id=None):
-    """Server leaderboard: own witness credits + friends' credits (counted, not claimed)."""
-    import urllib.request
+    """Server leaderboard: own witness credits + verifiable credits of friend servers.
 
+    A peer's own /api/v1/verify/attested list is self-reported: a dishonest node can
+    fabricate receipts and attest them to look like a big validator. We therefore only
+    count confirmations this node can verify itself — our own receipts that the peer
+    confirmed (rows in ``attestations`` with verdict 'confirmed').
+    """
     me = {
         "name": db.get_meta("node_name") or "lokal",
         "url": db.get_meta("node_url") or "",
@@ -537,29 +541,18 @@ def validators(user_id=None):
     }
     rows = [me]
     for peer in list_friends():
-        url = peer["url"].rstrip("/")
-        credits = None
-        source = "counted"
-        try:
-            req = urllib.request.Request(url + "/api/v1/verify/attested", headers={"User-Agent": "MathQuest/0.3"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            entries = data.get("attested") or []
-            # the peer's public attestation list = receipts it verified
-            credits = len({e.get("receipt_id") for e in entries if e.get("receipt_id")})
-        except Exception:  # noqa: BLE001 - fall back to the peer's own export claim
-            source = "claimed"
-            try:
-                data = fetch_peer_export(peer)
-                credits = int(((data or {}).get("validator") or {}).get("credits", 0))
-            except Exception:  # noqa: BLE001
-                credits = None
+        verified = db.one(
+            "SELECT COUNT(DISTINCT a.receipt_id) AS c FROM attestations a "
+            "JOIN receipts r ON r.id = a.receipt_id WHERE a.peer_url=? AND a.verdict='confirmed'",
+            (peer["url"],),
+        )["c"]
+        credits = int(verified or 0)
         rows.append({
             "name": peer["name"],
             "url": peer["url"],
             "node_id": peer.get("node_id") or "",
-            "credits": credits if credits is not None else 0,
-            "source": source,
+            "credits": credits,
+            "source": "verified" if credits else "unverified",
             "self": False,
         })
     rows.sort(key=lambda r: (-int(r.get("credits") or 0), r["name"] or ""))
