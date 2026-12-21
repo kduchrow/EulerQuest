@@ -103,11 +103,15 @@ def init_db():
     conn = connect()
     conn.executescript(SCHEMA)
     conn.commit()
-    # node identity
+    # node identity (env wins over stale meta; node_id is generated once)
     if not get_meta("node_id"):
         set_meta("node_id", uuid.uuid4().hex[:16])
-    if not get_meta("node_name"):
-        set_meta("node_name", os.environ.get("MATHQUEST_NODE_NAME", "lokal"))
+    if os.environ.get("MATHQUEST_NODE_NAME"):
+        set_meta("node_name", os.environ["MATHQUEST_NODE_NAME"])
+    elif not get_meta("node_name"):
+        set_meta("node_name", "lokal")
+    if os.environ.get("MATHQUEST_NODE_URL"):
+        set_meta("node_url", os.environ["MATHQUEST_NODE_URL"].strip().rstrip("/"))
 
 
 def get_meta(key, default=None):
