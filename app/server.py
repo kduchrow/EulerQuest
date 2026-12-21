@@ -146,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 return self._static("index.html")
+            if path in ("/sw.js", "/manifest.json"):
+                fname = "sw.js" if path == "/sw.js" else "manifest.json"
+                with open(os.path.join(STATIC_DIR, fname), "rb") as fh:
+                    blob = fh.read()
+                ctype = "text/javascript" if fname == "sw.js" else "application/manifest+json"
+                return self._send(200, blob, ctype, {"Service-Worker-Allowed": "/"})
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             if path == "/api/v1/health":
