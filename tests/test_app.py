@@ -775,6 +775,34 @@ class AdminNameTests(unittest.TestCase):
             os.environ.pop("MATHQUEST_ADMIN_USERS", None)
             os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
 
+class PublicEndpointTests(unittest.TestCase):
+    def test_checkpoint_validation_and_cap(self):
+        from app import ledger as _ledger
+        bad = _ledger.accept_checkpoint({"checkpoint": {"day": "not-a-day", "seq": 1, "tip_hash": "a" * 64,
+                                                         "receipt_count": 1, "total_xp": 1}, "node": {"url": "http://x"}})
+        self.assertFalse(bad["stored"])
+        bad = _ledger.accept_checkpoint({"checkpoint": {"day": "2026-01-01", "seq": 1, "tip_hash": "zz",
+                                                         "receipt_count": 1, "total_xp": 1}, "node": {"url": "http://x"}})
+        self.assertFalse(bad["stored"])
+        bad = _ledger.accept_checkpoint({"checkpoint": {"day": "2026-01-01", "seq": -1, "tip_hash": "a" * 64,
+                                                         "receipt_count": 1, "total_xp": 1}, "node": {"url": "http://x"}})
+        self.assertFalse(bad["stored"])
+        # issuer cap per day
+        issuer = "http://spam" + uuid.uuid4().hex[:8] + ".example"
+        stored = 0
+        for i in range(_ledger.MAX_NOTARISED_PER_ISSUER_DAY + 5):
+            res = _ledger.accept_checkpoint({"checkpoint": {"day": "2026-02-02", "seq": i,
+                                                             "tip_hash": "%064x" % i, "receipt_count": 1,
+                                                             "total_xp": 1}, "node": {"url": issuer}})
+            stored += 1 if res.get("stored") else 0
+        self.assertEqual(stored, _ledger.MAX_NOTARISED_PER_ISSUER_DAY)
+
+    def test_rate_limiter_blocks(self):
+        rl = server._RateLimiter()
+        self.assertTrue(rl.allow("k", 2, 60))
+        self.assertTrue(rl.allow("k", 2, 60))
+        self.assertFalse(rl.allow("k", 2, 60))
+        self.assertTrue(rl.allow("other", 2, 60))
 class HardeningTests(unittest.TestCase):
     def test_register_rejects_unsafe_usernames(self):
         for bad in ["<img src=x onerror=alert(1)>", "bob');alert(1)//", "a" * 25, "has space", "emoji😀", "UPPER-Bad!", ""]:
