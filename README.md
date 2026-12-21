@@ -182,8 +182,9 @@ kopieren und „Add Container" wählen. Wichtige Felder:
 - **Port:** `8488` (Web-UI + API, WebUI-Button erscheint im Docker-Tab)
 - **Pfad:** `/data` → `/mnt/user/appdata/mathquest`
 - **Variablen:** `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL` (z. B. `https://math.duchrow.email`),
-  `TZ=Europe/Berlin`, optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`, `MATHQUEST_BRIDGE_USER`,
-  `MATHQUEST_MATRIX_ENABLED` (Default 0)
+  `PUID=99`/`PGID=100` (Unraid appdata-Rechte; der Entrypoint chownt `/data` und dropped dann
+  die Rechte), `TZ=Europe/Berlin`, optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`,
+  `MATHQUEST_BRIDGE_USER`, `MATHQUEST_MATRIX_ENABLED` (Default 0)
 
 **Updates:** Im Unraid Docker-Tab „Check for Updates" (Vergleich des Digest gegen
 `ghcr.io`). Für automatische Updates per „Docker Autoupdate"/CA-Plugin das gleiche Repo

@@ -25,6 +25,8 @@
   <Config Name="Daten" Target="/data" Default="/mnt/user/appdata/mathquest" Mode="rw" Description="Hier liegt die SQLite-Datenbank mathquest.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mathquest</Config>
   <Config Name="Node-Name" Target="MATHQUEST_NODE_NAME" Default="Kevins Server" Mode="" Description="Name dieses Servers in der Highscore/Föderation" Type="Variable" Display="always" Required="true" Mask="false">Kevins Server</Config>
   <Config Name="Node-URL" Target="MATHQUEST_NODE_URL" Default="https://math.duchrow.email" Mode="" Description="Öffentliche URL, wie sie in Freundeslisten erscheint" Type="Variable" Display="always" Required="false" Mask="false">https://math.duchrow.email</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User-ID (Unraid: 99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group-ID (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="Zeitzone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Tageswechsel für Aufgaben und Streak" Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
   <Config Name="Wolfram|Alpha App-ID" Target="WOLFRAM_APP_ID" Default="" Mode="" Description="Optional: Quervergleich in der Challenge-Erklärung" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="Bridge-Key" Target="MATHQUEST_BRIDGE_KEY" Default="" Mode="" Description="Shared Secret für Hermes-Cron-Bridge (X-Bridge-Key); leer = Bridge aus" Type="Variable" Display="always" Required="false" Mask="true"></Config>
