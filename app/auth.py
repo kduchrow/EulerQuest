@@ -45,19 +45,42 @@ def login(username, password):
     return issue_token(row["id"])
 
 
+def session_ttl():
+    """Session lifetime in seconds (MATHQUEST_SESSION_DAYS, default 30)."""
+    try:
+        return max(1, int(os.environ.get("MATHQUEST_SESSION_DAYS", "30"))) * 86400
+    except ValueError:
+        return 30 * 86400
+
+
 def issue_token(user_id):
     token = secrets.token_urlsafe(32)
-    db.execute("INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)", (token, user_id, db.now()))
+    now = db.now()
+    db.execute("INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)", (token, user_id, now))
+    db.execute("DELETE FROM sessions WHERE user_id=? AND created_at < ?", (user_id, now - session_ttl()))
     return token
+
+
+def revoke_token(token):
+    """Logout: drop one session token."""
+    if token:
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
+    return True
 
 
 def user_from_token(token):
     if not token:
         return None
     row = db.one(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND u.deleted_at IS NULL",
+        "SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id=s.user_id "
+        "WHERE s.token=? AND u.deleted_at IS NULL",
         (token,),
     )
+    if not row:
+        return None
+    if int(row["session_created_at"] or 0) < db.now() - session_ttl():
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
+        return None
     return row
 
 

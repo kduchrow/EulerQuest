@@ -231,6 +231,7 @@
           <input id="pwCurrent" type="password" placeholder="Aktuelles Passwort" autocomplete="current-password">
           <input id="pwNew" type="password" placeholder="Neues Passwort" autocomplete="new-password">
           <button class="small" onclick="changePassword()">Passwort ändern</button>
+          <button class="ghost small" onclick="logout()">Abmelden</button>
         </div>
         <div id="pwMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
       </div>
@@ -452,6 +453,12 @@ async function removeFriend(url) {
     await loadFriends();
     loadLeaderboard();
   } catch (e) { $("friendMsg").textContent = e.message; }
+}
+
+async function logout() {
+  try { await api("/logout", { method: "POST", body: "{}" }); } catch (e) { /* ignore */ }
+  localStorage.removeItem("mq_token");
+  location.reload();
 }
 
 async function changePassword() {
