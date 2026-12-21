@@ -486,7 +486,7 @@ def _peer_get(peer):
     import urllib.request
 
     req = urllib.request.Request(peer["url"] + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
-    with urllib.request.urlopen(req, timeout=4) as resp:
+    with urllib.request.urlopen(req, timeout=2.5) as resp:
         raw = resp.read(512 * 1024)
     return json.loads(raw.decode("utf-8"))
 
@@ -499,6 +499,8 @@ def fetch_peer_export(peer, cache_seconds=60):
         try:
             data = json.loads(cached)
             if data.get("_cached_at", 0) + cache_seconds > db.now():
+                if data.get("_error"):
+                    return None  # negative cache: don't hit a dead peer on every request
                 return data.get("export")
         except ValueError:
             pass
@@ -506,6 +508,7 @@ def fetch_peer_export(peer, cache_seconds=60):
         data = _peer_get(peer)
     except Exception as exc:  # noqa: BLE001 - PoC: report error, keep playing
         db.execute("UPDATE peers SET last_error=? WHERE url=?", (str(exc)[:200], peer["url"]))
+        db.set_meta(key, json.dumps({"_error": True, "_cached_at": db.now()}))
         return None
     db.execute(
         "UPDATE peers SET last_seen=?, last_error=NULL, node_id=? WHERE url=?",
@@ -535,7 +538,7 @@ def validators(user_id=None):
         source = "counted"
         try:
             req = urllib.request.Request(url + "/api/v1/verify/attested", headers={"User-Agent": "MathQuest/0.3"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             entries = data.get("attested") or []
             # the peer's public attestation list = receipts it verified

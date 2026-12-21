@@ -713,5 +713,28 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class PeerCacheTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+
+    def test_dead_peer_is_negatively_cached(self):
+        from app import engine
+        peer = {"name": "dead", "url": "http://127.0.0.1:9"}
+        calls = {"n": 0}
+        orig = engine._peer_get
+
+        def fake(_peer):
+            calls["n"] += 1
+            raise OSError("boom")
+
+        engine._peer_get = fake
+        try:
+            self.assertIsNone(engine.fetch_peer_export(peer))
+            self.assertIsNone(engine.fetch_peer_export(peer))
+            self.assertEqual(calls["n"], 1)
+        finally:
+            engine._peer_get = orig
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
