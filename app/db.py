@@ -151,6 +151,13 @@ CREATE TABLE IF NOT EXISTS notarised (
     received_at INTEGER NOT NULL,
     UNIQUE(issuer_url, day, tip_hash)
 );
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    actor TEXT,
+    action TEXT NOT NULL,
+    detail TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_lessons_user_day ON lessons(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_receipts_user_day ON receipts(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_tasks_lesson ON tasks(lesson_id, seq);
@@ -199,6 +206,11 @@ def _migrate(conn):
     ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "deleted_at" not in ucols:
         conn.execute("ALTER TABLE users ADD COLUMN deleted_at INTEGER")
+    if "freeze_month" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN freeze_month TEXT")
+    acols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+    if "attempts" not in acols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
 
 
 def get_meta(key, default=None):

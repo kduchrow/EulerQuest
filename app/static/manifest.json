@@ -1,0 +1,12 @@
+{
+  "name": "MathQuest – 3 Einheiten am Tag",
+  "short_name": "MathQuest",
+  "description": "Gamified math trainer: 3 units a day, points, streak, federated highscore.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0d1a",
+  "theme_color": "#0f0d1a",
+  "icons": [
+    {"src": "/static/euler.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}

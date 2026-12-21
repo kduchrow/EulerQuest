@@ -6,14 +6,20 @@ Pure Python (stdlib only) + SQLite, no build step, no dependencies.
 
 ## Three units per day
 
-1. **🧠 Warm-up** — 5 mental-arithmetic tasks (level 1–5, adaptive)
-2. **✏️ Equation** — 3 equations to solve for x (level 1–5, adaptive)
-3. **🔥 Challenge** — 1 task *above* your level (quadratic, linear system,
-   percentage/word problem, sequence). Failing is fine: you get points for
-   attempting, followed by a step-by-step explanation.
+1. **🧠 Warm-up** — 5 mental-arithmetic tasks (level 1–10, adaptive; level 6+
+   adds fractions, decimals, squares/cubes, roots and percentages)
+2. **✏️ Equation** — 3 equations to solve for x (level 1–10; level 7+ includes
+   quadratics and 2×2 linear systems)
+3. **🔥 Challenge** — 1 task *above* your level (at least base level + 1):
+   quadratic, linear system, percentage/word problem, sequence. Failing is
+   fine: you get points for attempting, followed by a step-by-step explanation.
+
+Every task carries an explanation; a wrong answer keeps the task open for **one
+retry** (explanation first, answer hidden) before it is scored.
 
 Feedback per unit (`!leicht` / `!ok` / `!schwer`, or buttons in the web UI) shifts
-the level of the **next** unit of that type by ±1.
+the level of the **next** unit of that type by ±1 (max level 10). One missed day
+per calendar month is forgiven by a **streak freeze**.
 
 ### Points & streak (XP engine v1, see `app/xp.py`)
 
@@ -23,9 +29,12 @@ the level of the **next** unit of that type by ±1.
 - **Time bonus (correct answers only)**: `min(level, target seconds − seconds
   taken)`, targets 15 s / 40 s / 180 s; no measured time, no bonus. Timing
   starts when a task becomes the next open one (`tasks.served_at` → `elapsed_ms`).
-- **Example, level 2**: warm-up 5×(4+2)=30, equation 3×(8+2)=30, challenge
-  20+40+2=62 → **122 XP per day** maximum
-- **Streak**: counts once warm-up **and** equation of a day are finished
+- **Example, new account** (warm-up/equation level 2, challenge level 3 because
+  it sits one above): 5×(4+2)=30 + 3×(8+2)=30 + (10×3 + 20×3 + 3)=93 → **153 XP**
+  for a perfect day. The XP engine clamps the level factor at 5 (deterministic,
+  `ENGINE_VERSION=1`); levels 6–10 make tasks harder without changing the XP cap.
+- **Streak**: counts once warm-up **and** equation of a day are finished; a
+  streak freeze covers one missed day per month (`users.freeze_month`)
 - The rules are pure functions in `app/xp.py` (no I/O) — so any other node can
   recompute the same number (see “Decentralized XP validation”).
 
@@ -63,8 +72,17 @@ MCP API key `mqk_…`).
 | POST | `/api/v1/answer` | `{lesson_id, answer}` or `{lesson_id, seq, answer}` |
 | POST | `/api/v1/feedback` | `{lesson_id, feedback: easy\|ok\|hard}` |
 | POST | `/api/v1/chat` | `{text}` → chat reply (commands as in the bot) |
-| GET | `/api/v1/leaderboard` | local players + friend servers |
-| GET/POST | `/api/v1/friends` | list / add friend servers |
+| GET | `/api/v1/leaderboard?scope=global\|friends\|local` | own + friend servers / friend servers only / own server only |
+| GET/POST | `/api/v1/friends` | list / add friend server (admin only) |
+| POST | `/api/v1/friends/remove` | `{url}` → remove a friend server (admin only) |
+| POST | `/api/v1/account/password` | `{current_password, new_password}` (keeps current session, ends others) |
+| GET | `/api/v1/admin/backups` | admin only: list SQLite snapshots |
+| GET | `/api/v1/admin/backups/{name}` | admin only: download a snapshot |
+| POST | `/api/v1/admin/backup` | admin only: create a snapshot now |
+| GET | `/api/v1/admin/audit` | admin only: maintenance audit log |
+| GET/POST | `/api/v1/admin/federation` | admin only: read/set public export (`{enabled}`) |
+| POST | `/api/v1/bridge/weekly` | `X-Bridge-Key` → weekly review text (cron bridge) |
+| GET | `/api/v1/admin/backups` … | see “Operations & reliability” |
 | GET | `/api/v1/federation/export` | public score export |
 | GET | `/api/v1/node` | node identity, features |
 | GET | `/api/v1/health` | health check |
@@ -76,7 +94,7 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/verify/attested` | public: what this node has attested |
 | POST | `/api/v1/receipts/verify` | resubmit pending receipts to peers |
 | GET | `/api/v1/validators` | server leaderboard: witness credits (own + friend servers) |
-| GET/POST | `/api/v1/admin/users` (`/delete`, `/rename`, `/restore`) | admin tools (see “Admin tools”) |
+| GET/POST | `/api/v1/admin/users` (`/delete`, `/rename`, `/restore`, `/password`) | admin tools (see “Admin tools”) |
 | POST | `/api/v1/ledger/reverify` | re-send every own receipt to all peers (catch-up audit) |
 | GET/POST | `/api/v1/checkpoints` | local ledger checkpoints / create + publish one now |
 | POST | `/api/v1/checkpoint` | public: a peer stores our checkpoint (notarisation) |
@@ -96,7 +114,9 @@ MCP API key `mqk_…`).
 !leicht !ok !schwer   feedback on the last unit
 !erklärung        worked solution of the last task
 !me               stats                (alias: !stats)
-!highscore        leaderboard incl. friends  (alias: !lb)
+!weekly           weekly review (points, accuracy, streak, credits)
+!highscore        leaderboard global   (alias: !lb)
+!highscore freunde / lokal   leaderboard scopes
 !hilfe            overview             (alias: !help)
 ```
 
@@ -111,6 +131,12 @@ MCP API key `mqk_…`).
   level_sum` — no passwords, no task data.
 - PoC limit: the export is unauthenticated (readable on the LAN / publicly).
   For production, add signing / a shared secret per peer.
+- Admins can switch the export off (admin card checkbox / `POST
+  /api/v1/admin/federation {"enabled": false}`) → `/federation/export` then
+  returns `private: true` and an empty player list.
+- Leaderboard scopes: `global` (own + all friend servers), `friends` (friend
+  servers only), `local` (own server only). The web UI has tabs for all three;
+  chat: `!highscore`, `!highscore freunde`, `!highscore lokal`.
 
 ## Running
 
@@ -209,7 +235,9 @@ and pick “Add Container”. Key fields:
   `https://math.example.com`), `PUID=99`/`PGID=100` (Unraid appdata ownership;
   the entrypoint chowns `/data` then drops privileges), `TZ=Europe/Berlin`,
   optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`, `MATHQUEST_BRIDGE_USER`,
-  `MATHQUEST_ADMIN_USERS` (MCP admin tools; empty = none), `MATHQUEST_MATRIX_ENABLED` (default 0)
+  `MATHQUEST_ADMIN_USERS` (MCP admin tools + admin card; empty = none),
+  `MATHQUEST_MATRIX_ENABLED` (default 0), `MATHQUEST_BACKUP_KEEP` (default 14),
+  `MATHQUEST_BACKUP_AUTO` (default 1)
 
 **Updates:** Docker tab → “Check for Updates” (digest comparison against
 `ghcr.io`). For automatic updates use the “Docker Auto-update” plugin or the
@@ -338,6 +366,7 @@ tool exists at all — a regular player key cannot even see them.
 | `admin_delete_user {username, confirm}` | hard-deletes accounts **without receipts** (lesson rows gone too); accounts **with receipts** are soft-deleted: `users.deleted_at` set, sessions and API keys revoked, hidden from leaderboard/export — receipts stay so the hash chain remains verifiable. `confirm` must repeat the username; you cannot delete yourself. |
 | `admin_restore_user {username}` | clears the soft-delete flag (sessions/API keys stay revoked, log in again) |
 | `admin_rename_user {username, new_username}` | renames an account (login uses the new name; existing receipts keep the old username text) |
+| `admin_set password` | via HTTP: `POST /api/v1/admin/users/{name}/password {password}` (also in the admin card) |
 
 **Web UI (admin page):** when the logged-in account is an admin (`is_admin` in `GET /api/v1/me`), the
 app shows the card “🛠 Admin – Benutzer”: every account with points/streak/lessons/receipts/keys
@@ -352,9 +381,37 @@ receipts) and *Restore*. Same operations via HTTP:
 Example with any MCP client: `tools/call` → `{"name":"admin_delete_user","arguments":{"username":"ghost","confirm":"ghost"}}`.
 Deleted or soft-deleted accounts can no longer log in and their API keys stop working.
 
+## Operations & reliability
+
+- **Backups**: one automatic snapshot per day (sqlite3 online backup API, safe
+  under WAL) into `MATHQUEST_BACKUP_DIR` (default `<db dir>/backups`), pruned to
+  `MATHQUEST_BACKUP_KEEP` (default 14). Manual: admin card button, `POST
+  /api/v1/admin/backup`, or `python3 scripts/backup_db.py`. Download via admin
+  card or `GET /api/v1/admin/backups/{name}`. Disable auto with
+  `MATHQUEST_BACKUP_AUTO=0`.
+- **Rate limits** (in-memory, per client IP): login 10/min per IP+username,
+  register 40/min; over the limit → HTTP 429.
+- **Passwords**: self-service `POST /api/v1/account/password` (web card “Konto &
+  Passwort”) and admin reset `POST /api/v1/admin/users/{name}/password`; other
+  sessions of the account are invalidated in both cases.
+- **Friends**: only admins add/remove peer servers; the UI shows peer health
+  (`last_seen` / `last_error`); the public export can be switched off.
+- **Audit log**: admin actions (user delete/rename/restore/password, backup
+  create/download, friend add/remove, federation toggle, own password change)
+  land in the `audit` table, shown in the admin card and at
+  `GET /api/v1/admin/audit`.
+- **Healthcheck**: Docker `HEALTHCHECK` polls `/api/v1/health`.
+- **PWA**: `static/manifest.json` + `static/sw.js` (network-first, offline shell
+  fallback) make the web UI installable on a phone; touch targets grow below
+  760 px.
+- **Weekly review**: `!weekly` in chat, or a Sunday cron calling
+  `POST /api/v1/bridge/weekly` (`scripts/mathquest_weekly.py`).
+- **Per-kind stats**: `/api/v1/me` now includes `by_kind`
+  (`answered/correct/accuracy/avg_seconds`) and `freeze_available`.
+
 ## Known PoC limits
 
-- No password reset, no email, no rate limits.
+- No email / password-reset-by-mail (admins can set a new password in the admin card)
 - Federation export is unsigned.
 - Feedback only takes effect on the next day's set.
 - Wolfram is enrichment only, not a task source.

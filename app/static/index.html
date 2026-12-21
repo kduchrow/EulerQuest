@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MathQuest · 3 Einheiten am Tag</title>
 <link rel="icon" href="/static/euler.svg" type="image/svg+xml">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#0f0d1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   :root {
     --bg: #0f0d1a; --panel: #191531; --panel-2: #211b3d; --line: #2e2650;
@@ -66,7 +69,15 @@
   .hidden { display: none !important; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tabs button { flex: 0 0 auto; }
   footer { color: var(--muted); font-size: 12px; margin-top: 30px; text-align: center; }
+  @media (max-width: 760px) {
+    button { min-height: 46px; padding: 12px 18px; font-size: 16px; }
+    button.small { min-height: 42px; padding: 10px 14px; font-size: 14px; }
+    input[type=text], input[type=password] { width: 100%; min-height: 46px; font-size: 16px; }
+    .row > button { flex: 1 1 auto; }
+  }
   code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
 </style>
 </head>
@@ -164,6 +175,14 @@
       <p class="muted" style="font-size:13px">Nur für Admins. Ohne Belege = endgültig gelöscht; mit Belegen = ausgeblendet (die Hash-Kette bleibt prüfbar).</p>
       <div id="adminMsg" class="muted" style="font-size:13px"></div>
       <div id="adminUsers"></div>
+      <div class="lesson-title" style="margin-top:14px">💾 Backups</div>
+      <div class="row" style="align-items:center;margin-bottom:6px">
+        <button class="ghost small" onclick="adminBackup()">Backup jetzt</button>
+        <label class="muted" style="font-size:13px"><input type="checkbox" id="fedEnabled" onchange="adminFederation()"> Föderation/Export erlauben</label>
+      </div>
+      <div id="backupsList" class="muted" style="font-size:13px"></div>
+      <div class="lesson-title" style="margin-top:14px">📜 Audit-Log</div>
+      <div id="auditList" class="muted" style="font-size:13px"></div>
     </div>
 
     <div id="lessons"></div>
@@ -171,16 +190,22 @@
     <div class="grid2">
       <div class="card">
         <div class="lesson-title">🏆 Highscore</div>
-        <p class="muted" style="font-size:13px">Dein Server plus Freundeserver.</p>
+        <div class="tabs">
+          <button class="ghost small active" id="tabGlobal" onclick="setLbScope('global')">🌍 Global</button>
+          <button class="ghost small" id="tabFriends" onclick="setLbScope('friends')">👥 Freunde</button>
+          <button class="ghost small" id="tabLocal" onclick="setLbScope('local')">🏠 Lokal</button>
+        </div>
+        <p class="muted" id="lbHint" style="font-size:13px">Eigener Server + alle Freundeserver.</p>
         <table class="lb" id="lbTable"></table>
+        <div id="ledgerSummary" class="muted" style="font-size:13px;margin-top:8px"></div>
         <div class="lesson-title" style="margin-top:16px">🛡️ Server-Credits</div>
         <p class="muted" style="font-size:13px">Witness-Credits: bestätigte Belege anderer Server (pro Tag gedeckelt).</p>
         <div id="validatorsList" class="muted" style="font-size:13px">…</div>
       </div>
       <div class="card">
         <div class="lesson-title">Freundeserver</div>
-        <p class="muted" style="font-size:13px">Jeder kann seinen eigenen MathQuest-Server betreiben. URL eintragen, fertig.</p>
-        <div class="row" style="align-items:center">
+        <p class="muted" style="font-size:13px">Jeder kann seinen eigenen MathQuest-Server betreiben. Admins tragen URLs ein.</p>
+        <div class="row hidden" id="friendAddBox" style="align-items:center">
           <input id="friendName" type="text" placeholder="Name (z. B. Freunds Server)">
           <input id="friendUrl" type="text" placeholder="https://math.example.de">
           <button class="small" onclick="addFriend()">Hinzufügen</button>
@@ -200,6 +225,15 @@
         <div id="keyMsg" class="muted" style="margin-top:8px"></div>
         <div id="keysList" style="margin-top:10px"></div>
       </div>
+      <div class="card">
+        <div class="lesson-title">👤 Konto &amp; Passwort</div>
+        <div class="row" style="align-items:center">
+          <input id="pwCurrent" type="password" placeholder="Aktuelles Passwort" autocomplete="current-password">
+          <input id="pwNew" type="password" placeholder="Neues Passwort" autocomplete="new-password">
+          <button class="small" onclick="changePassword()">Passwort ändern</button>
+        </div>
+        <div id="pwMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      </div>
     </div>
   </div>
   <footer>MathQuest PoC · API: <code>/api/v1/…</code> · Föderation: <code>/api/v1/federation/export</code></footer>
@@ -209,6 +243,7 @@
 const API = location.origin + "/api/v1";
 let TOKEN = localStorage.getItem("mq_token") || "";
 let STATE = null;
+let LB_SCOPE = "global";
 
 function $(id) { return document.getElementById(id); }
 
@@ -259,6 +294,7 @@ async function refreshAll() {
     loadLeaderboard();
     loadKeys();
     loadValidators();
+    loadLedger();
   } catch (e) {
     if (String(e.message).includes("eingeloggt")) { logout(); }
     else { mood("Euler: „Hm, da ist was schiefgelaufen: " + e.message + "“"); }
@@ -367,23 +403,63 @@ async function feedback(lessonId, fb) {
   }
 }
 
+function setLbScope(scope) {
+  LB_SCOPE = scope;
+  loadLeaderboard();
+}
+
 async function loadLeaderboard() {
   try {
-    const data = await api("/leaderboard");
-    const rows = data.leaderboard.map((r, i) =>
-      `<tr class="${r.name === STATE.me.username ? 'me' : ''}"><td>${i + 1}.</td><td>${escapeHtml(r.name)} <span class="muted">(${escapeHtml(r.server)})</span></td><td style="text-align:right">${r.points} P 🔥${r.streak}</td></tr>`
+    const data = await api("/leaderboard?scope=" + encodeURIComponent(LB_SCOPE));
+    const me = (STATE && STATE.me) ? STATE.me.username : "";
+    const rows = (data.leaderboard || []).map((r, i) =>
+      `<tr class="${r.name === me ? 'me' : ''}"><td>${i + 1}.</td><td>${escapeHtml(r.name)} <span class="muted">(${escapeHtml(r.server)})</span>${r.confirmed_points ? ' <span class="ok" title="von Peers bestätigt">✓' + r.confirmed_points + '</span>' : ''}</td><td style="text-align:right">${r.points} P 🔥${r.streak}</td></tr>`
     ).join("");
     $("lbTable").innerHTML = rows || `<tr><td class="muted">Noch keine Spieler</td></tr>`;
+    const hints = { global: "Eigener Server + alle Freundeserver.", friends: "Nur Spieler der Freundeserver.", local: "Nur dieser Server." };
+    $("lbHint").textContent = hints[data.scope] || hints.global;
+    for (const [id, scope] of [["tabGlobal", "global"], ["tabFriends", "friends"], ["tabLocal", "local"]]) {
+      $(id).classList.toggle("active", data.scope === scope);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+async function loadLedger() {
+  try {
+    const data = await api("/ledger");
+    const s = data.summary || {};
+    const n = (data.receipts || []).length;
+    $("ledgerSummary").innerHTML = `🧾 Belege: ${n} · bestätigt ${s.confirmed || 0} P · offen ${s.pending || 0} P` +
+      (s.disputed ? ` · <span class="bad">disputed ${s.disputed} P</span>` : "");
   } catch (e) { /* ignore */ }
 }
 
 async function loadFriends() {
   try {
     const data = await api("/friends");
+    const isAdmin = !!(STATE && STATE.me && STATE.me.user && STATE.me.user.is_admin);
+    if ($("friendAddBox")) $("friendAddBox").classList.toggle("hidden", !isAdmin);
     $("friendsList").innerHTML = (data.friends || []).map(f =>
-      `<div class="muted" style="font-size:13px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}</div>`
-    ).join("");
+      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}${isAdmin ? ` <button class="ghost small" onclick="removeFriend('${escapeHtml(f.url)}')">Entfernen</button>` : ''}</div>`
+    ).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
   } catch (e) { /* ignore */ }
+}
+
+async function removeFriend(url) {
+  if (!confirm("Freundeserver entfernen? " + url)) return;
+  try {
+    await api("/friends/remove", { method: "POST", body: JSON.stringify({ url }) });
+    await loadFriends();
+    loadLeaderboard();
+  } catch (e) { $("friendMsg").textContent = e.message; }
+}
+
+async function changePassword() {
+  try {
+    await api("/account/password", { method: "POST", body: JSON.stringify({ current_password: $("pwCurrent").value, new_password: $("pwNew").value }) });
+    $("pwCurrent").value = ""; $("pwNew").value = "";
+    $("pwMsg").textContent = "Passwort geändert – andere Sitzungen wurden abgemeldet.";
+  } catch (e) { $("pwMsg").textContent = e.message; }
 }
 
 
@@ -397,6 +473,7 @@ async function loadAdmin() {
       const ops = u.deleted
         ? `<button class="ghost small" onclick="adminRestore('${u.username}')">Wiederherstellen</button>`
         : `<button class="ghost small" onclick="adminRename('${u.username}')">Umbenennen</button>
+           <button class="ghost small" onclick="adminSetPassword('${u.username}')">PW setzen</button>
            <button class="ghost small" onclick="adminDelete('${u.username}')">Löschen</button>`;
       return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)">
         <b>${escapeHtml(u.username)}</b>${u.deleted ? ` <span class="bad">gelöscht</span>` : ""}
@@ -404,9 +481,69 @@ async function loadAdmin() {
         <span style="margin-left:auto">${ops}</span>
       </div>`;
     }).join("") || `<div class="muted">Keine Benutzer.</div>`;
+    loadBackups();
+    loadAudit();
   } catch (e) {
     if (String(e.message).includes("Admin")) $("adminCard").classList.add("hidden");
   }
+}
+
+async function loadBackups() {
+  try {
+    const data = await api("/admin/backups");
+    $("backupsList").innerHTML = (data.backups || []).map(b =>
+      `<div style="margin-bottom:4px">• <a href="#" onclick="downloadBackup('${escapeHtml(b.name)}');return false">${escapeHtml(b.name)}</a> <span class="muted">(${Math.round(b.size / 1024)} KB · ${new Date(b.created_at * 1000).toLocaleString("de-DE")})</span></div>`
+    ).join("") || `<div class="muted">Noch keine Backups (Auto-Backup 1×/Tag).</div>`;
+    const fed = await api("/admin/federation");
+    $("fedEnabled").checked = !!fed.enabled;
+  } catch (e) { /* ignore */ }
+}
+
+async function loadAudit() {
+  try {
+    const data = await api("/admin/audit");
+    $("auditList").innerHTML = (data.audit || []).slice(0, 25).map(a =>
+      `<div style="font-size:12px">${new Date(a.at * 1000).toLocaleString("de-DE")} · <b>${escapeHtml(a.actor)}</b> ${escapeHtml(a.action)}${a.detail ? " · " + escapeHtml(a.detail) : ""}</div>`
+    ).join("") || `<div class="muted">Noch keine Einträge.</div>`;
+  } catch (e) { /* ignore */ }
+}
+
+async function adminBackup() {
+  try {
+    const res = await api("/admin/backup", { method: "POST", body: "{}" });
+    $("adminMsg").textContent = "Backup erstellt: " + res.backup.name + " (" + Math.round(res.backup.size / 1024) + " KB)";
+    loadBackups();
+    loadAudit();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function downloadBackup(name) {
+  try {
+    const res = await fetch(API + "/admin/backups/" + encodeURIComponent(name), { headers: { Authorization: "Bearer " + TOKEN } });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminFederation() {
+  try {
+    await api("/admin/federation", { method: "POST", body: JSON.stringify({ enabled: $("fedEnabled").checked }) });
+    $("adminMsg").textContent = "Föderation/Export: " + ($("fedEnabled").checked ? "öffentlich" : "privat");
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminSetPassword(name) {
+  const pw = prompt("Neues Passwort für „" + name + "“ (min. 4 Zeichen):", "");
+  if (pw === null || pw.length < 4) return;
+  try {
+    await api("/admin/users/" + encodeURIComponent(name) + "/password", { method: "POST", body: JSON.stringify({ password: pw }) });
+    $("adminMsg").textContent = "„" + name + "“: neues Passwort gesetzt, alte Sitzungen abgemeldet.";
+    loadAudit();
+  } catch (e) { $("adminMsg").textContent = e.message; }
 }
 
 async function adminDelete(name) {
@@ -500,6 +637,10 @@ async function addFriend() {
 api("/node").then((n) => {
   $("nodesub").textContent = "Server: " + n.name + " · 3 Einheiten am Tag · Punkte · Streak · Highscore";
 }).catch(() => {});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 
 if (TOKEN) refreshAll();
 </script>

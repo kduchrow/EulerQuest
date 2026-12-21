@@ -65,9 +65,9 @@ class GameTests(unittest.TestCase):
                 self.assertTrue(res["correct"], f"{row['prompt']} -> {row['answer']}")
         user = db.one("SELECT * FROM users WHERE id=?", (self.user["id"],))
         self.assertEqual(user["streak"], 1)
-        # 10 + 24 + 40 = 74
-        # xp engine v1 at level 2: warmup 5*(4+2)=30, equation 3*(8+2)=30, challenge 20+40+2=62
-        self.assertEqual(user["points"], 122)
+        # warmup L2: 5*(4+2)=30, equation L2: 3*(8+2)=30, challenge L3 (base+1): 30+60+3=93
+        self.assertEqual(user["points"], 153)
+        self.assertEqual([l["level"] for l in state["lessons"]], [2, 2, 3])
         self.assertTrue(db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (self.user["id"], engine.today()))["completed"])
 
         # challenge: attempt gives points even when wrong
@@ -80,7 +80,7 @@ class GameTests(unittest.TestCase):
         warmup = [l for l in state["lessons"] if l["kind"] == "warmup"][0]
         before = self.user["next_warmup"]
         res = engine.set_feedback(self.user["id"], warmup["id"], "easy")
-        self.assertEqual(res["next_level"], min(5, before + 1))
+        self.assertEqual(res["next_level"], min(10, before + 1))
         res = engine.set_feedback(self.user["id"], warmup["id"], "hard")
         self.assertEqual(res["next_level"], max(1, before))
 
@@ -554,6 +554,163 @@ class AdminApiTests(unittest.TestCase):
             self.assertEqual(self.req("POST", "/api/v1/admin/users/x/delete", {"confirm": "x"}, token=tok2)[0], 403)
         finally:
             os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+
+class ProductionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def req(self, method, path, body=None, token=None):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
+                                   data=json.dumps(body).encode() if body is not None else None, method=method)
+        r.add_header("Content-Type", "application/json")
+        if token:
+            r.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                raw = resp.read()
+                try:
+                    return resp.status, json.loads(raw.decode() or "{}")
+                except ValueError:
+                    return resp.status, raw
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode() or "{}")
+
+    def _user(self, prefix="prod"):
+        name = prefix + uuid.uuid4().hex[:5]
+        st, data = self.req("POST", "/api/v1/register", {"username": name, "password": "test1234"})
+        self.assertEqual(st, 201, data)
+        return name, data["token"]
+
+    def test_password_change_and_admin_reset(self):
+        name, tok = self._user()
+        st, _ = self.req("POST", "/api/v1/account/password",
+                         {"current_password": "falsch", "new_password": "neu12345"}, token=tok)
+        self.assertEqual(st, 400)
+        st, res = self.req("POST", "/api/v1/account/password",
+                           {"current_password": "test1234", "new_password": "neu12345"}, token=tok)
+        self.assertEqual(st, 200, res)
+        self.assertEqual(self.req("POST", "/api/v1/login", {"username": name, "password": "test1234"})[0], 400)
+        st, data = self.req("POST", "/api/v1/login", {"username": name, "password": "neu12345"})
+        self.assertEqual(st, 200)
+        tok2 = data["token"]
+        # old session was invalidated by the change (only the calling one survived earlier)
+        os.environ["MATHQUEST_ADMIN_USERS"] = name
+        try:
+            admin = self._user("adm")[0]
+            os.environ["MATHQUEST_ADMIN_USERS"] = admin
+            adm_tok = self.req("POST", "/api/v1/login", {"username": admin, "password": "test1234"})[1]["token"]
+            st, res = self.req("POST", f"/api/v1/admin/users/{name}/password", {"password": "reset999"}, token=adm_tok)
+            self.assertEqual(st, 200, res)
+            self.assertEqual(self.req("GET", "/api/v1/me", token=tok2)[0], 401)
+            self.assertEqual(self.req("POST", "/api/v1/login", {"username": name, "password": "reset999"})[0], 200)
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+    def test_friends_admin_only_and_backups_and_audit(self):
+        name, tok = self._user()
+        st, _ = self.req("POST", "/api/v1/friends", {"name": "X", "url": "http://127.0.0.1:9"}, token=tok)
+        self.assertEqual(st, 403)
+        os.environ["MATHQUEST_ADMIN_USERS"] = name
+        try:
+            st, res = self.req("POST", "/api/v1/admin/backup", {}, token=tok)
+            self.assertEqual(st, 200, res)
+            self.assertTrue(res["backup"]["name"].endswith(".db"))
+            st, lst = self.req("GET", "/api/v1/admin/backups", token=tok)
+            self.assertEqual(st, 200)
+            self.assertTrue(any(b["name"] == res["backup"]["name"] for b in lst["backups"]))
+            st, raw = self.req("GET", f"/api/v1/admin/backups/{res['backup']['name']}", token=tok)
+            self.assertEqual(st, 200)
+            self.assertTrue(raw[:6] == b"SQLite")
+            st, audit = self.req("GET", "/api/v1/admin/audit", token=tok)
+            self.assertTrue(any(a["action"] == "backup.create" for a in audit["audit"]))
+            # federation toggle
+            st, res = self.req("POST", "/api/v1/admin/federation", {"enabled": False}, token=tok)
+            self.assertEqual(st, 200)
+            self.assertTrue(engine.federation_export()["private"])
+            self.assertEqual(engine.federation_export()["players"], [])
+            self.req("POST", "/api/v1/admin/federation", {"enabled": True}, token=tok)
+            self.assertFalse(engine.federation_export()["private"])
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+    def test_leaderboard_scopes(self):
+        name, tok = self._user()
+        st, local = self.req("GET", "/api/v1/leaderboard?scope=local", token=tok)
+        self.assertEqual(st, 200)
+        self.assertEqual(local["scope"], "local")
+        self.assertTrue(all(r["self"] for r in local["leaderboard"]))
+        self.assertIn(name, [r["name"] for r in local["leaderboard"]])
+        st, friends = self.req("GET", "/api/v1/leaderboard?scope=friends", token=tok)
+        self.assertEqual(st, 200)
+        self.assertEqual(friends["scope"], "friends")
+        self.assertNotIn(name, [r["name"] for r in friends["leaderboard"]])
+        st, glob = self.req("GET", "/api/v1/leaderboard", token=tok)
+        self.assertEqual(glob["scope"], "global")
+        self.assertIn(name, [r["name"] for r in glob["leaderboard"]])
+
+    def test_retry_once_then_final(self):
+        uname = "retry" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        state = engine.daily_state(uid)
+        warmup = state["lessons"][0]
+        task = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=1", (warmup["id"],))
+        wrong = "999999"
+        res = engine.submit_answer(uid, warmup["id"], wrong)
+        self.assertTrue(res.get("retry"), res)
+        self.assertEqual(res["points"], 0)
+        self.assertIsNone(db.one("SELECT correct FROM tasks WHERE id=?", (task["id"],))["correct"])
+        self.assertTrue(res["explanation"])
+        res = engine.submit_answer(uid, warmup["id"], wrong)
+        self.assertFalse(res.get("retry"))
+        self.assertFalse(res["correct"])
+        self.assertEqual(res["remaining"], 2)
+
+    def test_streak_freeze_once_per_month(self):
+        uname = "freeze" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        today = engine.today()
+        import datetime as _dt
+        day_before = (_dt.datetime.strptime(today, "%Y-%m-%d") - _dt.timedelta(days=2)).strftime("%Y-%m-%d")
+        db.execute("UPDATE users SET streak=5, best_streak=5, last_streak_day=?, freeze_month=NULL WHERE id=?",
+                   (day_before, uid))
+        state = engine.daily_state(uid)
+        freeze_seen = False
+        for lesson in state["lessons"][:2]:  # warmup + equation complete the day
+            for t in lesson["tasks"]:
+                ans = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], t["seq"]))["answer"]
+                res = engine.submit_answer(uid, lesson["id"], ans)
+                freeze_seen = freeze_seen or bool(res.get("freeze_used"))
+        self.assertTrue(freeze_seen, "freeze should have been applied")
+        row = db.one("SELECT * FROM users WHERE id=?", (uid,))
+        self.assertEqual(row["streak"], 6)
+        self.assertEqual(row["freeze_month"], today[:7])
+        stats = engine.stats(uid)
+        self.assertFalse(stats["freeze_available"])
+        self.assertIn("weekly", "weekly")
+        summary = engine.weekly_summary(uid)
+        self.assertGreaterEqual(summary["answered"], 1)
+        self.assertIn("by_kind", summary)
+
+
+class GeneratorL10Tests(unittest.TestCase):
+    def test_all_levels_have_explanations(self):
+        for kind in ("warmup", "equation", "challenge"):
+            for level in generators.LEVELS:
+                for task in generators.generate_lesson(kind, level, 4242 + level):
+                    self.assertTrue(task["explanation"], f"{kind} L{level}: {task['prompt']}")
+                    ok, _ = generators.check_answer(task, task["answer"])
+                    self.assertTrue(ok, f"{kind} L{level}: {task['prompt']} -> {task['answer']}")
+    def test_levels_go_to_ten(self):
+        self.assertEqual(max(generators.LEVELS), 10)
 
 
 if __name__ == "__main__":

@@ -4,14 +4,42 @@ import mimetypes
 import os
 import re
 import secrets
+import threading
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import admin, auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
+from . import admin, auth, chat, db, engine, ledger, matrix_bot, mcp, ops, wolfram, xp
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.5.0"
+SERVER_VERSION = "0.6.0"
+
+
+class _RateLimiter:
+    """In-memory sliding-window limiter for the unauthenticated/sensitive routes."""
+
+    def __init__(self):
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key, limit, window):
+        now = time.time()
+        cut = now - window
+        with self._lock:
+            bucket = [t for t in self._hits.get(key, []) if t > cut]
+            self._hits[key] = bucket
+            if len(bucket) >= limit:
+                return False
+            bucket.append(now)
+            return True
+
+
+_RL = _RateLimiter()
+
+
+def _client_ip(handler):
+    return handler.client_address[0] if handler.client_address else "?"
 
 
 class ApiError(Exception):
@@ -137,7 +165,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, engine.daily_state(user["id"]))
             if path == "/api/v1/leaderboard":
                 user = _user_from_request(self)
-                return self._send(200, {"leaderboard": engine.leaderboard(user["id"]), "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")}})
+                scope = (query.get("scope") or ["global"])[0]
+                if scope not in ("global", "friends", "local"):
+                    scope = "global"
+                return self._send(200, {
+                    "scope": scope,
+                    "leaderboard": engine.leaderboard(user["id"], scope=scope),
+                    "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
+                })
             if path == "/api/v1/friends":
                 _user_from_request(self)
                 return self._send(200, {"friends": engine.list_friends()})
@@ -173,6 +208,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"local": ledger.local_checkpoints(), "notarised": ledger.notarised_public()})
             if path == "/api/v1/checkpoints/notarised":
                 return self._send(200, {"notarised": ledger.notarised_public()})
+            if path == "/api/v1/admin/backups":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, {"backups": ops.list_backups(), "keep": ops._keep_count()})
+            bm = re.match(r"^/api/v1/admin/backups/([A-Za-z0-9._-]+)$", path)
+            if bm:
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                name = bm.group(1)
+                full = ops.backup_path(name)
+                with open(full, "rb") as fh:
+                    data = fh.read()
+                ops.audit(user, "backup.download", name)
+                return self._send(200, data, "application/octet-stream",
+                                  {"Content-Disposition": f'attachment; filename="{name}"'})
+            if path == "/api/v1/admin/audit":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, {"audit": ops.audit_list(100)})
+            if path == "/api/v1/admin/federation":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, {"enabled": not engine.federation_private()})
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -184,11 +246,25 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             body = self._json_body()
+            if path == "/api/v1/login" and not _RL.allow(
+                f"login:{_client_ip(self)}:{(body.get('username') or '').lower()}", 10, 60
+            ):
+                raise ApiError("Zu viele Login-Versuche – bitte eine Minute warten", 429)
+            if path == "/api/v1/register" and not _RL.allow(f"register:{_client_ip(self)}", 40, 60):
+                raise ApiError("Zu viele Registrierungen – bitte kurz warten", 429)
             if path == "/api/v1/register":
                 uid = auth.register(body.get("username"), body.get("password"))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
                 return self._send(200, {"token": auth.login(body.get("username"), body.get("password"))})
+            if path == "/api/v1/account/password":
+                user = _user_from_request(self)
+                auth.change_password(
+                    user["id"], body.get("current_password"), body.get("new_password"),
+                    keep_token=_bearer_token(self),
+                )
+                ops.audit(user, "account.password", "")
+                return self._send(200, {"changed": True})
             if path == "/api/v1/answer":
                 user = _user_from_request(self)
                 lesson_id = body.get("lesson_id")
@@ -246,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"meta": auth.revoke_api_key(user["id"], kid)})
                 key, meta = auth.rotate_api_key(user["id"], kid)
                 return self._send(200, {"key": key, "meta": meta, "keys": auth.list_api_keys(user["id"])})
-            am = re.match(r"^/api/v1/admin/users/([^/]+)/(delete|rename|restore)$", path)
+            am = re.match(r"^/api/v1/admin/users/([^/]+)/(delete|rename|restore|password)$", path)
             if am:
                 user = _user_from_request(self)
                 if not admin.is_admin(user):
@@ -256,8 +332,10 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "delete":
                     return self._send(200, admin.delete_user(target, body.get("confirm"), user))
                 if action == "rename":
-                    return self._send(200, admin.rename_user(target, body.get("new_username")))
-                return self._send(200, admin.restore_user(target))
+                    return self._send(200, admin.rename_user(target, body.get("new_username"), user))
+                if action == "password":
+                    return self._send(200, admin.set_password(target, body.get("password"), user))
+                return self._send(200, admin.restore_user(target, user))
             if path == "/api/v1/verify/receipt":
                 return self._send(200, ledger.accept_receipt(body))
             if path == "/api/v1/checkpoint":
@@ -276,9 +354,38 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"summary": ledger.summary(user["id"]),
                                         "receipts": ledger.ledger_public(user["id"])})
             if path == "/api/v1/friends":
-                _user_from_request(self)
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
                 friends = engine.add_friend(body.get("name"), body.get("url"))
+                ops.audit(user, "friends.add", body.get("url") or "")
                 return self._send(201, {"friends": friends})
+            if path == "/api/v1/friends/remove":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                friends = engine.remove_friend(body.get("url"))
+                ops.audit(user, "friends.remove", body.get("url") or "")
+                return self._send(200, {"friends": friends})
+            if path == "/api/v1/admin/backup":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                info = ops.create_backup()
+                ops.audit(user, "backup.create", info["name"])
+                return self._send(200, {"backup": info, "backups": ops.list_backups()})
+            if path == "/api/v1/admin/federation":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                enabled = bool(body.get("enabled"))
+                db.set_meta("federation_enabled", "1" if enabled else "0")
+                ops.audit(user, "federation.enabled" if enabled else "federation.disabled", "")
+                return self._send(200, {"enabled": enabled})
+            if path == "/api/v1/bridge/weekly":
+                _bridge_key_ok(self)
+                user = _bridge_user()
+                return self._send(200, {"message": chat.weekly_message(user)})
             if path == "/api/v1/admin/announce":
                 key = self.headers.get("X-Admin-Key", "")
                 expected = os.environ.get("MATHQUEST_ADMIN_KEY", "")
@@ -305,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(port=None):
     port = int(port or os.environ.get("MATHQUEST_PORT", "8488"))
     db.init_db()
+    ops.start_auto_backup()
     httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"MathQuest {SERVER_VERSION} läuft auf http://0.0.0.0:{port}")
     httpd.serve_forever()

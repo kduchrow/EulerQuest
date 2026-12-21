@@ -54,6 +54,7 @@ def main():
             "MATHQUEST_PORT": str(port),
             "MATHQUEST_NODE_NAME": f"node-{name}",
             "MATHQUEST_NODE_URL": f"http://127.0.0.1:{port}",
+            "MATHQUEST_ADMIN_USERS": "alice,bob",
             "MATHQUEST_MATRIX_ENABLED": "0",
         })
         log = open(os.path.join(tmp, f"{name}.log"), "w")
