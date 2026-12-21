@@ -2,12 +2,17 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MathQuest · 3 Einheiten am Tag</title>
 <link rel="icon" href="/static/euler.svg" type="image/svg+xml">
-<link rel="manifest" href="/static/manifest.json">
+<link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0f0d1a">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MathQuest">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<meta name="format-detection" content="telephone=no">
 <style>
   :root {
     --bg: #0f0d1a; --panel: #191531; --panel-2: #211b3d; --line: #2e2650;
@@ -72,6 +77,12 @@
   .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
   .tabs button { flex: 0 0 auto; }
   footer { color: var(--muted); font-size: 12px; margin-top: 30px; text-align: center; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { overscroll-behavior-y: contain; -webkit-tap-highlight-color: transparent; }
+  .wrap { padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); padding-bottom: max(60px, env(safe-area-inset-bottom)); }
+  header { padding-top: env(safe-area-inset-top); }
+  button, a, .dot { touch-action: manipulation; }
+  button { -webkit-user-select: none; user-select: none; }
   @media (max-width: 760px) {
     button { min-height: 46px; padding: 12px 18px; font-size: 16px; }
     button.small { min-height: 42px; padding: 10px 14px; font-size: 14px; }
@@ -83,6 +94,18 @@
 </head>
 <body>
 <div class="wrap">
+  <div id="offlineBanner" class="card hidden" style="border-color: var(--warn); padding: 10px 14px">📴 Offline – Antworten werden gesendet, sobald wieder Verbindung besteht.</div>
+  <div id="installCard" class="card hidden" style="padding: 12px 16px">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <img src="/static/icon-192.png" alt="" width="44" height="44" style="border-radius:10px">
+      <div style="flex:1 1 220px">
+        <b>MathQuest als App</b>
+        <div class="muted" id="installText" style="font-size:13px">Installiere die Seite auf dem Home-Bildschirm – ohne Browser-Leiste, mit eigenem Icon.</div>
+      </div>
+      <button class="small hidden" id="installBtn" onclick="doInstall()">Installieren</button>
+      <button class="ghost small" onclick="dismissInstall()">Später</button>
+    </div>
+  </div>
   <header>
     <svg class="owl" viewBox="0 0 132 132" aria-label="Euler">
       <defs>
@@ -638,6 +661,71 @@ api("/node").then((n) => {
   $("nodesub").textContent = "Server: " + n.name + " · 3 Einheiten am Tag · Punkte · Streak · Highscore";
 }).catch(() => {});
 
+
+// ---------------------------------------------------------------- PWA install
+let _deferredPrompt = null;
+const _standalone = () => window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  _deferredPrompt = e;
+  if (!localStorage.getItem("mq_install_dismissed")) {
+    $("installCard").classList.remove("hidden");
+    $("installBtn").classList.remove("hidden");
+    $("installText").textContent = "Als App installieren – eigenes Icon auf dem Home-Bildschirm, ohne Browser-Leiste.";
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  $("installCard").classList.add("hidden");
+  _deferredPrompt = null;
+});
+
+function doInstall() {
+  if (!_deferredPrompt) return;
+  _deferredPrompt.prompt();
+  _deferredPrompt.userChoice.finally(() => {
+    _deferredPrompt = null;
+    $("installCard").classList.add("hidden");
+  });
+}
+
+function dismissInstall() {
+  localStorage.setItem("mq_install_dismissed", "1");
+  $("installCard").classList.add("hidden");
+}
+
+function setupInstallHint() {
+  if (_standalone()) return;           // already installed: nothing to offer
+  const ua = navigator.userAgent || "";
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIos && !localStorage.getItem("mq_install_dismissed")) {
+    $("installText").textContent = "Als App installieren: Teilen-Symbol „􀈂“ → „Zum Home-Bildschirm“.";
+    $("installCard").classList.remove("hidden");
+  }
+  // If already installed, mark the body for app-like tweaks
+  if (_standalone()) document.body.classList.add("standalone");
+}
+
+// ---------------------------------------------------------------- offline banner
+function setupOnlineBanner() {
+  const update = () => $("offlineBanner").classList.toggle("hidden", navigator.onLine !== false);
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  update();
+}
+
+// ---------------------------------------------------------------- shortcuts (?action=...)
+function applyShortcut() {
+  const action = new URLSearchParams(location.search).get("action");
+  if (!action) return;
+  const target = action === "highscore" ? document.querySelector(".tabs") : document.getElementById("lessons");
+  if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+}
+
+setupInstallHint();
+setupOnlineBanner();
+applyShortcut();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }

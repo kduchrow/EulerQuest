@@ -171,6 +171,28 @@ class ApiTests(unittest.TestCase):
         self.assertIn("MathQuest", html)
         self.assertIn("Euler", html)
 
+    def test_pwa_manifest_icons_and_service_worker(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/manifest.json", timeout=5) as resp:
+            manifest = json.loads(resp.read().decode())
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"].split("?")[0], "/")
+        sizes = {i["sizes"] for i in manifest["icons"]}
+        self.assertIn("192x192", sizes)
+        self.assertIn("512x512", sizes)
+        self.assertTrue(any(i.get("purpose") == "maskable" for i in manifest["icons"]))
+        for icon in manifest["icons"]:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{icon['src']}", timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                self.assertGreater(len(r.read()), 100)
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/sw.js", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("addEventListener(\"fetch\"", r.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as r:
+            html = r.read().decode()
+        self.assertIn("apple-touch-icon", html)
+        self.assertIn("beforeinstallprompt", html)
+        self.assertIn("viewport-fit=cover", html)
+
 
 class BridgeTests(unittest.TestCase):
     @classmethod
