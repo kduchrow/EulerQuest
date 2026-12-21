@@ -49,9 +49,13 @@ def ensure_day(user_id, day=None):
             return existing
         if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
             db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
+        levels = {k: max(1, min(generators.MAX_LEVEL, int(user[_next_col(k)]))) for k in LESSON_KINDS}
+        # challenge is deliberately a notch above the day's base level
+        base = max(levels["warmup"], levels["equation"])
+        levels["challenge"] = max(levels["challenge"], min(generators.MAX_LEVEL, base + 1))
         lessons = []
         for kind in LESSON_KINDS:
-            lvl = user[_next_col(kind)]
+            lvl = levels[kind]
             db.execute(
                 "UPDATE users SET %s=? WHERE id=?" % _next_col(kind),
                 (lvl, user_id),
@@ -157,11 +161,27 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         if task["served_at"]:
             elapsed_ms = max(0, (now_ts - int(task["served_at"])) * 1000)
         ok, normalized = generators.check_answer(task_meta, answer)
+        # one retry: a wrong first attempt keeps the task open and explains the way
+        if not ok and int(task.get("attempts") or 0) == 0:
+            db.execute(
+                "UPDATE tasks SET user_answer=?, attempts=1 WHERE id=?",
+                (str(answer).strip()[:200], task["id"]),
+            )
+            return {
+                "correct": False,
+                "normalized": normalized,
+                "points": 0,
+                "explanation": task["explanation"],
+                "expected": None,
+                "retry": True,
+                "lesson_done": False,
+                "remaining": task["seq"],
+            }
         # XP comes from the pure engine (xp.py) so peers can recompute it.
         points = xp.task_xp(lesson["kind"], lesson["level"], ok, attempted=True, elapsed_ms=elapsed_ms)
 
         db.execute(
-            "UPDATE tasks SET user_answer=?, correct=?, answered_at=?, points=?, elapsed_ms=? WHERE id=?",
+            "UPDATE tasks SET user_answer=?, correct=?, answered_at=?, points=?, elapsed_ms=?, attempts=attempts+1 WHERE id=?",
             (str(answer).strip()[:200], 1 if ok else 0, now_ts, points, elapsed_ms, task["id"]),
         )
         db.execute("UPDATE lessons SET points_awarded=points_awarded+? WHERE id=?", (points, lesson_id))
@@ -170,9 +190,10 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         remaining = next_open_task(lesson_id)
         if remaining is not None and remaining["served_at"] is None:
             db.execute("UPDATE tasks SET served_at=? WHERE id=?", (now_ts, remaining["id"]))
+        day_info = {"completed": False, "freeze_used": False}
         if remaining is None:
             db.execute("UPDATE lessons SET status='done' WHERE id=?", (lesson_id,))
-            _maybe_complete_day(user_id, lesson["day"])
+            day_info = _maybe_complete_day(user_id, lesson["day"])
             # issue #2: receipt for this lesson + ask peers to confirm the XP
             ledger.verify_lesson_async(user_id, lesson_id)
 
@@ -182,30 +203,49 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
             "points": points,
             "explanation": task["explanation"],
             "expected": task["answer"] if not ok else None,
+            "retry": False,
             "lesson_done": remaining is None,
             "remaining": None if remaining is None else remaining["seq"],
+            "freeze_used": bool(day_info.get("freeze_used")),
         }
         return result
 
 
 def _maybe_complete_day(user_id, day):
-    """Streak counts when warmup + equation of the day are done."""
+    """Streak counts when warmup + equation of the day are done.
+
+    One missed day per calendar month is forgiven by a streak freeze
+    (``users.freeze_month`` remembers the month it was used).
+    """
     rows = db.query("SELECT kind, status FROM lessons WHERE user_id=? AND day=?", (user_id, day))
     done_kinds = {r["kind"] for r in rows if r["status"] == "done"}
     if not {"warmup", "equation"}.issubset(done_kinds):
-        return
+        return {"completed": False, "freeze_used": False}
     day_row = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user_id, day))
     if day_row and day_row["completed"]:
-        return
+        return {"completed": True, "freeze_used": False}
     user = ensure_user_row(user_id)
-    yesterday = (datetime.datetime.strptime(day, "%Y-%m-%d") - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-    streak = user["streak"] + 1 if user["last_streak_day"] == yesterday else 1
+    today_date = datetime.datetime.strptime(day, "%Y-%m-%d").date()
+    yesterday = (today_date - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    day_before = (today_date - datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+    month = day[:7]
+    freeze_used = False
+    if user["last_streak_day"] == yesterday:
+        streak = user["streak"] + 1
+    elif (user["last_streak_day"] == day_before and user["streak"] > 0
+          and (user["freeze_month"] or "") != month):
+        streak = user["streak"] + 1
+        freeze_used = True
+        db.execute("UPDATE users SET freeze_month=? WHERE id=?", (month, user_id))
+    else:
+        streak = 1
     best = max(streak, user["best_streak"])
     db.execute(
         "UPDATE users SET streak=?, best_streak=?, last_streak_day=? WHERE id=?",
         (streak, best, day, user_id),
     )
     db.execute("UPDATE days SET completed=1 WHERE user_id=? AND day=?", (user_id, day))
+    return {"completed": True, "freeze_used": freeze_used}
 
 
 def set_feedback(user_id, lesson_id, feedback):
@@ -220,7 +260,7 @@ def set_feedback(user_id, lesson_id, feedback):
         user = ensure_user_row(user_id)
         cur_level = user[_next_col(lesson["kind"])]
         if feedback == "easy":
-            new_level = min(5, cur_level + 1)
+            new_level = min(generators.MAX_LEVEL, cur_level + 1)
         elif feedback == "hard":
             new_level = max(1, cur_level - 1)
         else:
@@ -245,6 +285,22 @@ def stats(user_id):
         (user_id,),
     )["c"]
     receipts = ledger.summary(user_id)
+    kind_rows = db.query(
+        "SELECT l.kind AS kind, COUNT(*) AS n, COALESCE(SUM(t.correct),0) AS c, "
+        "COALESCE(AVG(t.elapsed_ms),0) AS ms FROM tasks t JOIN lessons l ON l.id=t.lesson_id "
+        "WHERE l.user_id=? AND t.correct IS NOT NULL GROUP BY l.kind",
+        (user_id,),
+    )
+    by_kind = {
+        r["kind"]: {
+            "answered": int(r["n"]),
+            "correct": int(r["c"]),
+            "accuracy": round(100 * r["c"] / r["n"], 1) if r["n"] else None,
+            "avg_seconds": round(r["ms"] / 1000, 1) if r["ms"] else None,
+        }
+        for r in kind_rows
+    }
+    month = today()[:7]
     return {
         "username": user["username"],
         "points": user["points"],
@@ -257,6 +313,9 @@ def stats(user_id):
         "answered": total_answered,
         "correct": correct,
         "accuracy": round(100 * correct / total_answered, 1) if total_answered else None,
+        "by_kind": by_kind,
+        "freeze_available": (user.get("freeze_month") or "") != month,
+        "freeze_month": user.get("freeze_month"),
         "levels": {
             "warmup": user["level_warmup"],
             "equation": user["level_equation"],
@@ -273,12 +332,22 @@ def stats(user_id):
 # ---------------------------------------------------------------- federation
 
 
-def federation_export():
-    players = db.query(
+def local_players():
+    return db.query(
         "SELECT id, username, points, streak, best_streak, "
         "level_warmup + level_equation + level_challenge AS level_sum FROM users "
         "WHERE deleted_at IS NULL ORDER BY points DESC"
     )
+
+
+def federation_private():
+    """Admin toggle: hide player names/points from the public export."""
+    return (db.get_meta("federation_enabled") or "1") == "0"
+
+
+def federation_export():
+    private = federation_private()
+    players = [] if private else local_players()
     confirmed = ledger.confirmed_points_map()
     return {
         "node": {
@@ -287,6 +356,7 @@ def federation_export():
             "url": db.get_meta("node_url") or "",
         },
         "validator": ledger.credits_summary(),
+        "private": private,
         "updated_at": db.now(),
         "players": [
             {
@@ -318,13 +388,36 @@ def list_friends():
     return db.query("SELECT name, url, last_seen, last_error, node_id FROM peers ORDER BY name")
 
 
-def leaderboard(user_id, fetch_peers=True):
-    local = federation_export()
+def remove_friend(url):
+    url = (url or "").strip().rstrip("/")
+    row = db.one("SELECT id FROM peers WHERE url=?", (url,))
+    if not row:
+        raise ValueError("Server ist nicht in der Freundesliste")
+    db.execute("DELETE FROM peers WHERE id=?", (row["id"],))
+    db.execute("DELETE FROM meta WHERE key=?", ("peer_cache:" + url,))
+    return list_friends()
+
+
+def leaderboard(user_id, scope="global", fetch_peers=True):
+    """Leaderboards: global = own + friends, friends = friend servers only, local = own only."""
+    scope = scope if scope in ("global", "friends", "local") else "global"
     rows = []
-    node = local["node"]
-    for p in local["players"]:
-        rows.append({**p, "server": node["name"], "server_id": node["id"], "self": True})
-    for peer in list_friends() if fetch_peers else []:
+    node = {"id": db.get_meta("node_id"), "name": db.get_meta("node_name") or "lokal"}
+    if scope in ("global", "local"):
+        confirmed = ledger.confirmed_points_map()
+        for p in local_players():
+            rows.append({
+                "name": p["username"],
+                "points": p["points"],
+                "confirmed_points": confirmed.get(p["id"], 0),
+                "streak": p["streak"],
+                "best_streak": p["best_streak"],
+                "level_sum": p["level_sum"],
+                "server": node["name"],
+                "server_id": node["id"],
+                "self": True,
+            })
+    for peer in list_friends() if (fetch_peers and scope in ("global", "friends")) else []:
         data = fetch_peer_export(peer)
         if not data:
             continue
@@ -343,6 +436,50 @@ def leaderboard(user_id, fetch_peers=True):
             )
     rows.sort(key=lambda r: (-r["points"], -r["streak"]))
     return rows
+
+
+def weekly_summary(user_id, days=7):
+    """Last N days of play for the weekly chat review."""
+    end_date = datetime.datetime.now(TZ).date()
+    start = (end_date - datetime.timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    end = end_date.strftime("%Y-%m-%d")
+    user = ensure_user_row(user_id)
+    week = db.one(
+        "SELECT COUNT(*) AS answered, COALESCE(SUM(t.correct),0) AS correct, COALESCE(SUM(t.points),0) AS points "
+        "FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct IS NOT NULL "
+        "AND l.day>=? AND l.day<=?",
+        (user_id, start, end),
+    )
+    days_done = db.one(
+        "SELECT COUNT(*) AS c FROM days WHERE user_id=? AND day>=? AND day<=? AND completed=1",
+        (user_id, start, end),
+    )["c"]
+    kind_rows = db.query(
+        "SELECT l.kind AS kind, COUNT(*) AS n, COALESCE(SUM(t.correct),0) AS c FROM tasks t "
+        "JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct IS NOT NULL "
+        "AND l.day>=? AND l.day<=? GROUP BY l.kind",
+        (user_id, start, end),
+    )
+    receipts = ledger.summary(user_id)
+    answered = int(week["answered"])
+    correct = int(week["correct"])
+    return {
+        "start": start,
+        "end": end,
+        "days_completed": int(days_done),
+        "days": days,
+        "answered": answered,
+        "correct": correct,
+        "accuracy": round(100 * correct / answered, 1) if answered else None,
+        "points_earned": int(week["points"]),
+        "by_kind": {r["kind"]: {"answered": int(r["n"]), "correct": int(r["c"])} for r in kind_rows},
+        "streak": user["streak"],
+        "best_streak": user["best_streak"],
+        "points": user["points"],
+        "confirmed_points": receipts["confirmed"],
+        "pending_points": receipts["pending"],
+        "credits": ledger.credits_summary()["credits"],
+    }
 
 
 def _peer_get(peer):

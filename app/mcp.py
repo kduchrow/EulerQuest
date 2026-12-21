@@ -152,9 +152,9 @@ def _call_tool(user, name, arguments):
         if name == "admin_delete_user":
             return admin.delete_user(arguments.get("username"), arguments.get("confirm"), user)
         if name == "admin_rename_user":
-            return admin.rename_user(arguments.get("username"), arguments.get("new_username"))
+            return admin.rename_user(arguments.get("username"), arguments.get("new_username"), user)
         if name == "admin_restore_user":
-            return admin.restore_user(arguments.get("username"))
+            return admin.restore_user(arguments.get("username"), user)
         raise ValueError(f"unknown tool: {name}")
     if name == "get_daily":
         return _slim_daily(user["id"])

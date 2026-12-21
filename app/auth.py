@@ -142,6 +142,34 @@ def user_from_credential(token):
     return user_from_token(token)
 
 
+def change_password(user_id, current_password, new_password, keep_token=None):
+    """Self-service password change; keeps only the current session alive."""
+    if not new_password or len(new_password) < 4:
+        raise ValueError("Passwort zu kurz (min. 4 Zeichen)")
+    row = db.one("SELECT * FROM users WHERE id=?", (user_id,))
+    if not row or not check_password(current_password or "", row["pw_hash"], row["pw_salt"]):
+        raise ValueError("Aktuelles Passwort ist falsch")
+    digest, salt = hash_password(new_password)
+    db.execute("UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?", (digest, salt, user_id))
+    if keep_token:
+        db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user_id, keep_token))
+    else:
+        db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+    return True
+
+
+def set_password_admin(user_id, new_password):
+    """Admin reset: new password, all sessions invalidated."""
+    if not new_password or len(new_password) < 4:
+        raise ValueError("Passwort zu kurz (min. 4 Zeichen)")
+    if not db.one("SELECT id FROM users WHERE id=?", (user_id,)):
+        raise ValueError("User nicht gefunden")
+    digest, salt = hash_password(new_password)
+    db.execute("UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?", (digest, salt, user_id))
+    db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+    return True
+
+
 def ensure_matrix_user(matrix_user, display_name=None):
     """Get-or-create a local account for a Matrix MXID."""
     row = db.one("SELECT * FROM users WHERE matrix_user=?", (matrix_user,))

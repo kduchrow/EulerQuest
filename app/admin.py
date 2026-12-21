@@ -12,7 +12,7 @@ receipt (e.g. an auto-created chat-bridge ghost) can be hard-deleted.
 """
 import os
 
-from . import db
+from . import auth, db, ops
 
 
 def admin_usernames():
@@ -72,6 +72,7 @@ def delete_user(username, confirm, actor):
         db.execute("UPDATE users SET deleted_at=? WHERE id=?", (db.now(), user["id"]))
         db.execute("UPDATE api_keys SET revoked_at=COALESCE(revoked_at, ?) WHERE user_id=?", (db.now(), user["id"]))
         db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+        ops.audit(actor, "admin.user.soft_delete", user["username"])
         return {"username": user["username"], "mode": "soft", "kept_receipts": int(receipts),
                 "note": "receipts stay in the hash chain; account is hidden and cannot log in"}
     lessons = [r["id"] for r in db.query("SELECT id FROM lessons WHERE user_id=?", (user["id"],))]
@@ -82,21 +83,32 @@ def delete_user(username, confirm, actor):
     db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
     db.execute("DELETE FROM api_keys WHERE user_id=?", (user["id"],))
     db.execute("DELETE FROM users WHERE id=?", (user["id"],))
+    ops.audit(actor, "admin.user.delete", user["username"])
     return {"username": user["username"], "mode": "hard", "lessons_removed": len(lessons)}
 
 
-def restore_user(username):
+def restore_user(username, actor=None):
     user = _user(username)
     if not user:
         raise ValueError("user not found")
     if not user["deleted_at"]:
         return {"username": user["username"], "restored": False, "note": "not deleted"}
     db.execute("UPDATE users SET deleted_at=NULL WHERE id=?", (user["id"],))
+    ops.audit(actor, "admin.user.restore", user["username"])
     return {"username": user["username"], "restored": True,
             "note": "sessions and API keys stay revoked; log in again"}
 
 
-def rename_user(username, new_username):
+def set_password(username, password, actor=None):
+    user = _user(username)
+    if not user:
+        raise ValueError("user not found")
+    auth.set_password_admin(user["id"], password)
+    ops.audit(actor, "admin.user.password", user["username"])
+    return {"username": user["username"], "password_set": True}
+
+
+def rename_user(username, new_username, actor=None):
     user = _user(username)
     if not user:
         raise ValueError("user not found")
@@ -109,5 +121,6 @@ def rename_user(username, new_username):
     if existing and existing["id"] != user["id"]:
         raise ValueError("new_username already taken")
     db.execute("UPDATE users SET username=? WHERE id=?", (new_name, user["id"]))
+    ops.audit(actor, "admin.user.rename", f"{user['username']} -> {new_name}")
     return {"username": user["username"], "new_username": new_name,
             "note": "existing receipts keep the old username text; login uses the new name"}

@@ -15,8 +15,9 @@ HELP = (
     "<antwort> – ohne Präfix: beantwortet die nächste offene Aufgabe\n"
     "!leicht / !ok / !schwer – Feedback zur letzten Einheit\n"
     "!erklärung – Rechenweg der letzten Aufgabe\n"
-    "!me – Punkte, Streak, Level\n"
-    "!highscore – Bestenliste (inkl. Freundeserver)"
+    "!me – Punkte, Streak, Level, Quote\n"
+    "!weekly – Wochenrückblick\n"
+    "!highscore – Bestenliste (global) · !highscore freunde · !highscore lokal"
 )
 
 
@@ -32,6 +33,28 @@ def _lesson_lines(state):
                 lines.append("   " + t["prompt"].replace("\n", "\n   "))
                 break
     return lines
+
+
+def weekly_message(user):
+    s = engine.weekly_summary(user["id"])
+    lines = [f"🦉 Euler: Wochenrückblick {s['start']} – {s['end']}", ""]
+    lines.append(f"📅 Tage geschafft: {s['days_completed']}/{s['days']} · Streak {s['streak']} 🔥 (Best {s['best_streak']})")
+    acc = f"{s['accuracy']} %" if s["accuracy"] is not None else "–"
+    lines.append(f"✅ Aufgaben: {s['correct']}/{s['answered']} richtig ({acc})")
+    for kind, label in (("warmup", "🧠 Aufwärmen"), ("equation", "✏️ Gleichungen"), ("challenge", "🔥 Herausforderung")):
+        k = s["by_kind"].get(kind)
+        if k and k["answered"]:
+            lines.append(f"   {label}: {k['correct']}/{k['answered']}")
+    lines.append(f"⭐ Punkte diese Woche: +{s['points_earned']} · gesamt {s['points']} (bestätigt: {s['confirmed_points']})")
+    lines.append(f"🛡️ Server-Credits: {s['credits']}")
+    lines.append("")
+    if s["days_completed"] >= 5:
+        lines.append("Euler: „Starke Woche. Weiter so.“")
+    elif s["days_completed"] >= 2:
+        lines.append("Euler: „Solide Woche – nächste Woche packen wir mehr.“")
+    else:
+        lines.append("Euler: „Neue Woche, neuer Versuch. 3 Einheiten am Tag reichen.“")
+    return "\n".join(lines)
 
 
 def daily_message(user):
@@ -72,17 +95,28 @@ def _answer_lesson(user, lesson, answer):
     db.set_meta(f"last_lesson:{user['id']}", lesson["id"])
 
     parts = []
+    if res.get("retry"):
+        # one more try: explain the way, keep the answer hidden
+        parts.append("❌ Noch nicht ganz – versuch es gleich noch einmal.")
+        parts.append("")
+        parts.append("🦉 Euler erklärt:")
+        parts.append(res.get("explanation") or task["explanation"] or "")
+        parts.append("")
+        parts.append("Nächster Versuch:")
+        parts.append(task["prompt"])
+        return "\n".join(parts).strip(), False
+
     if res["correct"]:
         parts.append(f"✅ Richtig! +{res['points']} Punkte")
     else:
         parts.append(f"❌ Nicht ganz. Richtig wäre: {res['expected']}")
         if res["points"]:
             parts.append(f"Fürs Versuchen gibt's +{res['points']} Punkte.")
-
-    if lesson["kind"] == "challenge":
-        parts.append("")
-        parts.append("🦉 Euler erklärt:")
-        parts.append(task["explanation"] or res.get("explanation") or "")
+        exp = res.get("explanation") or task["explanation"] or ""
+        if exp:
+            parts.append("")
+            parts.append("🦉 Euler erklärt:")
+            parts.append(exp)
         if wolfram.enabled():
             extra = wolfram.verify(task)
             if extra:
@@ -92,6 +126,8 @@ def _answer_lesson(user, lesson, answer):
         parts.append("")
         parts.append(f"🎉 {lesson['label']} geschafft ({lesson['level']} Level)!")
         parts.append(_status_footer(user["id"]))
+        if res.get("freeze_used"):
+            parts.append("❄️ Streak-Freeze eingesetzt – dein Streak ist gerettet (1× pro Monat).")
         if lesson["kind"] in ("warmup", "equation"):
             parts.append(f"War {lesson['label']} zu leicht, genau richtig oder zu schwer? → !leicht / !ok / !schwer")
         else:
@@ -126,19 +162,38 @@ def handle_chat(user, text):
     if low in ("!me", "!stats", "me"):
         s = engine.stats(user["id"])
         acc = f"{s['accuracy']} %" if s["accuracy"] is not None else "–"
+        kinds = " · ".join(
+            f"{name} {s['by_kind'][k]['correct']}/{s['by_kind'][k]['answered']}"
+            + (f" ({s['by_kind'][k]['accuracy']} %)" if s["by_kind"][k]["accuracy"] is not None else "")
+            for k, name in (("warmup", "🧠"), ("equation", "✏️"), ("challenge", "🔥"))
+            if k in s["by_kind"] and s["by_kind"][k]["answered"]
+        )
         return (
             f"🦉 {s['username']}\n"
-            f"Punkte: {s['points']}\nStreak: {s['streak']} (Best: {s['best_streak']})\n"
+            f"Punkte: {s['points']} (bestätigt: {s['confirmed_points']})\n"
+            f"Streak: {s['streak']} (Best: {s['best_streak']}) · Freeze: {'frei' if s['freeze_available'] else 'diesen Monat verbraucht'}\n"
             f"Richtig: {s['correct']}/{s['answered']} ({acc})\n"
-            f"Level: Aufwärmen {s['levels']['warmup']} · Gleichung {s['levels']['equation']} · Herausforderung {s['levels']['challenge']}"
+            + (f"Nach Typ: {kinds}\n" if kinds else "")
+            + f"Level: Aufwärmen {s['levels']['warmup']} · Gleichung {s['levels']['equation']} · Herausforderung {s['levels']['challenge']}"
         )
 
-    if low in ("!highscore", "!lb", "highscore", "!leaderboard"):
-        rows = engine.leaderboard(user["id"])
-        out = ["🏆 Highscore"]
+    if low.startswith("!highscore") or low.startswith("!leaderboard") or low.startswith("!lb") or low.startswith("highscore"):
+        scope = "global"
+        if "freund" in low:
+            scope = "friends"
+        elif "lokal" in low:
+            scope = "local"
+        rows = engine.leaderboard(user["id"], scope=scope)
+        title = {"global": "🌍 Highscore (global)", "friends": "👥 Highscore (Freunde)", "local": "🏠 Highscore (lokal)"}[scope]
+        out = [title]
+        if not rows:
+            out.append("Noch keine Einträge.")
         for i, r in enumerate(rows[:10], start=1):
             out.append(f"{i}. {r['name']} ({r['server']}) – {r['points']} P · 🔥{r['streak']}")
         return "\n".join(out)
+
+    if low in ("!weekly", "!woche", "wochenrückblick"):
+        return weekly_message(user)
 
     if low in ("!leicht", "!ok", "!schwer"):
         fb = {"!leicht": "easy", "!ok": "ok", "!schwer": "hard"}[low]

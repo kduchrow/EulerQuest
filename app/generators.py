@@ -10,7 +10,8 @@ import random
 import re
 from fractions import Fraction
 
-LEVELS = (1, 2, 3, 4, 5)
+MIN_LEVEL, MAX_LEVEL = 1, 10
+LEVELS = tuple(range(MIN_LEVEL, MAX_LEVEL + 1))
 
 # ---------------------------------------------------------------- helpers
 
@@ -38,6 +39,12 @@ def _dec(value):
         s = f"{d:.2f}".rstrip("0").rstrip(".")
         return s.replace(".", ",")
     return _frac_str(value)
+
+
+def _rand_frac(rng):
+    den = rng.choice([2, 3, 4, 5, 6, 8, 10])
+    num = rng.randint(1, den - 1)
+    return Fraction(num, den)
 
 
 def parse_numbers(text):
@@ -157,35 +164,171 @@ def _warm_one(level, rng):
             return _int_task(f"{b * q} ÷ {b}", q, rng)
         a, b = rng.randint(180, 880), rng.randint(90, 499)
         return _int_task(f"{a} + {b}", a + b, rng)
-    # level 5
-    op = rng.choice(["×", "gemischt", "%", "²"])
-    if op == "×":
-        a, b = rng.randint(101, 299), rng.choice([12, 14, 15, 16, 21, 24, 25])
+    if level == 5:
+        op = rng.choice(["×", "gemischt", "%", "²"])
+        if op == "×":
+            a, b = rng.randint(101, 299), rng.choice([12, 14, 15, 16, 21, 24, 25])
+            return _int_task(f"{a} × {b}", a * b, rng)
+        if op == "gemischt":
+            a, b, c = rng.randint(6, 19), rng.randint(3, 9), rng.randint(2, 9)
+            return _int_task(
+                f"({a} + {b}) × {c}", (a + b) * c, rng,
+                explanation=f"Klammer zuerst: {a} + {b} = {a + b}, dann {a + b} × {c} = {(a + b) * c}.",
+            )
+        if op == "%":
+            p = rng.choice([15, 30, 35, 45])
+            base = rng.choice([240, 320, 360, 480, 640, 720])
+            val = Fraction(base * p, 100)
+            return _rational_task(f"{p} % von {base}", val, rng)
+        a = rng.randint(21, 35)
+        b = rng.randint(4, 19)
+        return _int_task(
+            f"{a}² - {b}", a * a - b, rng,
+            explanation=f"{a}² = {a * a}; {a * a} - {b} = {a * a - b}.",
+        )
+    if level == 6:
+        op = rng.choice(["+", "-", "×", "%", "gemischt", "÷"])
+        if op == "+":
+            a, b = rng.randint(240, 890), rng.randint(150, 690)
+            return _int_task(f"{a} + {b}", a + b, rng)
+        if op == "-":
+            a = rng.randint(520, 990)
+            b = rng.randint(180, a - 100)
+            return _int_task(f"{a} - {b}", a - b, rng)
+        if op == "×":
+            a, b = rng.randint(23, 49), rng.randint(12, 19)
+            return _int_task(f"{a} × {b}", a * b, rng)
+        if op == "%":
+            p = rng.choice([12, 15, 18, 24, 35, 45])
+            base = rng.choice([250, 300, 400, 500, 600, 800])
+            return _rational_task(f"{p} % von {base}", Fraction(base * p, 100), rng)
+        if op == "gemischt":
+            a, b, c = rng.randint(10, 24), rng.randint(3, 9), rng.randint(2, 9)
+            return _int_task(
+                f"({a} - {b}) × {c}", (a - b) * c, rng,
+                explanation=f"Klammer zuerst: {a} - {b} = {a - b}, dann {a - b} × {c} = {(a - b) * c}.",
+            )
+        b = rng.randint(3, 9)
+        q = rng.randint(21, 99)
+        return _int_task(
+            f"{b * q} ÷ {b}", q, rng,
+            explanation=f"{b * q} ÷ {b} = {q} (Probe: {q} × {b} = {b * q}).",
+        )
+    if level == 7:
+        shape = rng.choice(["frac_add", "frac_sub", "dec"])
+        f1 = _rand_frac(rng)
+        f2 = _rand_frac(rng)
+        if shape == "frac_add":
+            return _rational_task(f"{_frac_str(f1)} + {_frac_str(f2)}", f1 + f2, rng)
+        if shape == "frac_sub":
+            if f1 < f2:
+                f1, f2 = f2, f1
+            res = f1 - f2
+            return _rational_task(f"{_frac_str(f1)} - {_frac_str(f2)}", res if res != 0 else f1, rng)
+        dec = rng.choice(["0,25", "0,5", "0,75", "0,2", "0,4", "0,6", "0,8", "1,5", "2,5"])
+        m = rng.randint(4, 24)
+        return _rational_task(f"{dec} × {m}", Fraction(dec.replace(",", ".")) * m, rng)
+    if level == 8:
+        shape = rng.choice(["sq", "sqrt", "mul", "percent_back", "gemischt"])
+        if shape == "sq":
+            a = rng.randint(21, 40)
+            return _int_task(f"{a}²", a * a, rng)
+        if shape == "sqrt":
+            r = rng.randint(11, 25)
+            return _int_task(f"√{r * r}", r, rng)
+        if shape == "mul":
+            a, b = rng.randint(101, 299), rng.randint(21, 49)
+            return _int_task(f"{a} × {b}", a * b, rng)
+        if shape == "percent_back":
+            p = rng.choice([10, 20, 25, 50])
+            base = rng.choice([80, 120, 160, 200, 240, 300, 400])
+            return _int_task(f"{p} % von {base}", Fraction(base * p, 100), rng)
+        a, b, c = rng.randint(8, 19), rng.randint(2, 9), rng.randint(3, 9)
+        return _int_task(
+            f"{a} × {b} + {c}", a * b + c, rng,
+            explanation=f"Punkt vor Strich: {a} × {b} = {a * b}, dann + {c} = {a * b + c}.",
+        )
+    if level == 9:
+        shape = rng.choice(["cube", "frac3", "chain", "percent"])
+        if shape == "cube":
+            a = rng.randint(3, 9)
+            return _int_task(f"{a}³", a ** 3, rng)
+        if shape == "frac3":
+            f1 = _rand_frac(rng)
+            f2 = _rand_frac(rng)
+            return _rational_task(f"{_frac_str(f1)} × {_frac_str(f2)}", f1 * f2, rng)
+        if shape == "chain":
+            a, b, c = rng.randint(12, 29), rng.randint(3, 9), rng.randint(5, 19)
+            return _int_task(
+                f"({a} + {b}) ÷ {c}", Fraction(a + b, c), rng,
+                explanation=f"Klammer zuerst: {a} + {b} = {a + b}, dann {a + b} ÷ {c} = {_frac_str(Fraction(a + b, c))}.",
+            )
+        p = rng.choice([17, 23, 27, 33, 38])
+        base = rng.choice([300, 450, 600, 750, 900])
+        return _rational_task(f"{p} % von {base}", Fraction(base * p, 100), rng)
+    # level 10
+    shape = rng.choice(["mul2", "frac_sum", "brackets", "percent_hard"])
+    if shape == "mul2":
+        a, b = rng.randint(31, 79), rng.randint(21, 69)
         return _int_task(f"{a} × {b}", a * b, rng)
-    if op == "gemischt":
-        a, b, c = rng.randint(6, 19), rng.randint(3, 9), rng.randint(2, 9)
-        return _int_task(f"({a} + {b}) × {c}", (a + b) * c, rng)
-    if op == "%":
-        p = rng.choice([15, 30, 35, 45])
-        base = rng.choice([240, 320, 360, 480, 640, 720])
-        val = Fraction(base * p, 100)
-        return _rational_task(f"{p} % von {base}", val, rng)
-    a = rng.randint(21, 35)
-    b = rng.randint(4, 19)
-    return _int_task(f"{a}² - {b}", a * a - b, rng)
+    if shape == "frac_sum":
+        f1, f2, f3 = _rand_frac(rng), _rand_frac(rng), _rand_frac(rng)
+        return _rational_task(f"{_frac_str(f1)} + {_frac_str(f2)} - {_frac_str(f3)}", f1 + f2 - f3, rng)
+    if shape == "brackets":
+        a, b, c = rng.randint(21, 49), rng.randint(5, 15), rng.randint(2, 9)
+        return _int_task(
+            f"({a} - {b}) × {c}", (a - b) * c, rng,
+            explanation=f"Klammer zuerst: {a} - {b} = {a - b}, dann {a - b} × {c} = {(a - b) * c}.",
+        )
+    p = rng.choice([13, 19, 26, 37])
+    base = rng.choice([420, 560, 640, 780, 840])
+    return _rational_task(f"{p} % von {base}", Fraction(base * p, 100), rng)
 
 
-def _int_task(prompt, answer, rng):
-    return {"prompt": prompt, "answer": str(answer), "kind": "int", "meta": {}, "explanation": ""}
+def _arith_explanation(prompt, answer):
+    """Short step-by-step for the mental-arithmetic families (always filled)."""
+    p = prompt.strip()
+    m = re.match(r"^(\d+)\s*%\s*von\s*(\d+)$", p)
+    if m:
+        part, base = int(m.group(1)), int(m.group(2))
+        return f"{part} % = {part}/100. {base} × {part} ÷ 100 = {answer}."
+    m = re.match(r"^√(\d+)$", p)
+    if m:
+        return f"{answer} × {answer} = {m.group(1)}, also √{m.group(1)} = {answer}."
+    m = re.match(r"^(\d+)([²³])$", p)
+    if m:
+        a, power = int(m.group(1)), m.group(2)
+        if power == "²":
+            return f"{a}² = {a} × {a} = {answer}."
+        return f"{a}³ = {a} × {a} × {a} = {answer}."
+    m = re.match(r"^(\d+)\s*([+\-×÷])\s*(\d+)$", p)
+    if m:
+        a, op, b = int(m.group(1)), m.group(2), int(m.group(3))
+        if op == "÷":
+            return f"{a} ÷ {b} = {answer} (Probe: {answer} × {b} = {a})."
+        return f"{a} {op} {b} = {answer}."
+    if "/" in p and ("+" in p or "-" in p):
+        return f"Hauptnenner bilden: {p} = {answer}."
+    return f"{p} = {answer}."
 
 
-def _rational_task(prompt, answer, rng):
+def _int_task(prompt, answer, rng, explanation=None):
+    return {
+        "prompt": prompt,
+        "answer": str(answer),
+        "kind": "int",
+        "meta": {},
+        "explanation": explanation or _arith_explanation(prompt, answer),
+    }
+
+
+def _rational_task(prompt, answer, rng, explanation=None):
     return {
         "prompt": prompt,
         "answer": _frac_str(answer),
         "kind": "rational",
         "meta": {},
-        "explanation": "",
+        "explanation": explanation or _arith_explanation(prompt, _frac_str(answer)),
     }
 
 
@@ -237,6 +380,39 @@ def _eq_one(level, rng):
             f"2) ÷ {a - c}: x = {_frac_str(Fraction(d - b, a - c))}\n"
             f"Probe: x = {x} einsetzen stimmt auf beiden Seiten.",
         )
+    if level == 6:
+        a = rng.randint(3, 9)
+        x = rng.randint(-9, 12)
+        b = rng.randint(1, 12)
+        c = a * (x - b)
+        if rng.random() < 0.5:
+            return _eq_task(
+                f"{a}(x - {b}) = {c}",
+                x,
+                f"1) ÷ {a}: x - {b} = {c // a}\n2) +{b}: x = {c // a + b}",
+            )
+        d = rng.randint(1, 15)
+        return _eq_task(
+            f"{a}(x + {b}) = {c}",
+            x,
+            f"1) ÷ {a}: x + {b} = {c // a}\n2) -{b}: x = {c // a - b}",
+        )
+    if level == 7:
+        r = rng.randint(2, 12)
+        k = r * r
+        return {
+            "prompt": f"x² = {k}",
+            "answer": f"{r}, {-r}",
+            "kind": "quadratic",
+            "meta": {},
+            "explanation": f"1) Wurzel ziehen: x = ±√{k}\n2) {r} × {r} = {k}, also x = {r} oder x = {-r}.",
+        }
+    if level == 8:
+        return _challenge_quadratic(rng)
+    if level == 9:
+        return _challenge_system(rng)
+    if level >= 10:
+        return _challenge_quadratic(rng, hard=True)
     # level 5: three shapes
     shape = rng.choice(["paren", "fraction", "both"])
     if shape == "paren":
@@ -308,33 +484,49 @@ def gen_equation(level, rng, n=3):
 # ---------------------------------------------------------------- challenge
 
 
-def _challenge_quadratic(rng):
-    r1 = rng.randint(-6, 8)
-    r2 = rng.randint(r1 + 1, 10)
-    b = -(r1 + r2)
-    c = r1 * r2
-    prompt = f"x²{_sign_term(b)}x{_sign_term(c)} = 0"
-    expl = (
-        f"Das ist eine quadratische Gleichung. Gesucht sind beide Lösungen.\n"
-        f"1) Wir suchen zwei Zahlen, die {c} ergeben und zusammen {r1 + r2} sind (Satz von Vieta).\n"
-        f"2) Das sind {r1} und {r2}.\n"
-        f"3) Faktorisiert: (x - ({r1}))(x - ({r2})) = 0  →  x = {r1} oder x = {r2}.\n"
-        f"Probe: {r1}²{_sign_term(b)}·{r1}{_sign_term(c)} = 0."
-    )
+def _poly2(a, b, c):
+    s = "x²" if a == 1 else (f"{a}x²")
+    if b:
+        s += _sign_term(b) + "x"
+    if c:
+        s += _sign_term(c)
+    return s + " = 0"
+
+
+def _challenge_quadratic(rng, hard=False):
+    r1 = rng.randint(-9, 8) if hard else rng.randint(-6, 8)
+    r2 = rng.randint(r1 + 1, 12 if hard else 10)
+    a = rng.randint(2, 3) if hard else 1
+    b = -a * (r1 + r2)
+    c = a * r1 * r2
+    prompt = _poly2(a, b, c)
+    steps = [
+        f"Das ist eine quadratische Gleichung. Gesucht sind beide Lösungen.",
+    ]
+    if a != 1:
+        steps.append(f"1) Durch {a} teilen: {_poly2(1, -(r1 + r2), r1 * r2)[:-4]}  →  x1 + x2 = {r1 + r2} und x1 · x2 = {r1 * r2}.")
+        steps.append(f"2) Die Zahlen {r1} und {r2} passen (Summe {r1 + r2}, Produkt {r1 * r2}).")
+    else:
+        steps.append(f"1) Wir suchen zwei Zahlen, die {c} ergeben und zusammen {r1 + r2} sind (Satz von Vieta).")
+        steps.append(f"2) Das sind {r1} und {r2}.")
+    steps.append(f"3) Faktorisiert: (x - ({r1}))(x - ({r2})) = 0  →  x = {r1} oder x = {r2}.")
+    steps.append(f"Probe: {_poly2(a, b, c)[:-4]} bei x = {r1} ergibt 0.")
     return {
         "prompt": prompt,
         "answer": f"{r1}, {r2}",
         "kind": "quadratic",
         "meta": {},
-        "explanation": expl,
+        "explanation": "\n".join(steps),
     }
 
 
-def _challenge_system(rng):
-    x = rng.randint(1, 9)
-    y = rng.randint(1, 9)
-    a1, b1 = rng.randint(1, 5), rng.randint(1, 5)
-    a2, b2 = rng.randint(1, 5), -rng.randint(1, 5)
+def _challenge_system(rng, hard=False):
+    top = 12 if hard else 9
+    x = rng.randint(1, top)
+    y = rng.randint(1, top)
+    cmax = 7 if hard else 5
+    a1, b1 = rng.randint(1, cmax), rng.randint(1, cmax)
+    a2, b2 = rng.randint(1, cmax), -rng.randint(1, cmax)
     if a1 * b2 - a2 * b1 == 0:
         a2 += 1
     c1 = a1 * x + b1 * y
@@ -429,10 +621,10 @@ def _challenge_word(rng):
     }
 
 
-def _challenge_sequence(rng):
+def _challenge_sequence(rng, hard=False):
     if rng.random() < 0.5:
-        start = rng.randint(2, 9)
-        diff = rng.randint(2, 9)
+        start = rng.randint(2, 9 if not hard else 20)
+        diff = rng.randint(2, 9 if not hard else 17)
         seq = [start + i * diff for i in range(5)]
         ans = start + 5 * diff
         expl = (
@@ -452,13 +644,45 @@ def _challenge_sequence(rng):
     return {"prompt": prompt, "answer": str(ans), "kind": "numeric", "meta": {}, "explanation": expl}
 
 
+def _challenge_percent_back(rng):
+    """Inverse percentage: given the value after a change, find the original."""
+    p = rng.choice([10, 20, 25, 30, 40])
+    base = rng.choice([200, 300, 400, 500, 600, 800])
+    final = Fraction(base * (100 + p), 100)
+    prompt = f"Nach einer Erhöhung um {p} % sind es {_dec(final)} €. Wie viel Euro waren es vorher?"
+    expl = (
+        f"Nach der Erhöhung sind es {100 + p} % des Ausgangswerts.\n"
+        f"1) {100 + p} % ≙ {_dec(final)} €\n"
+        f"2) 1 % ≙ {_dec(final / (100 + p))} €\n"
+        f"3) 100 % ≙ {base} €"
+    )
+    return {"prompt": prompt, "answer": str(base), "kind": "numeric", "meta": {}, "explanation": expl}
+
+
+def _seq_hard(rng):
+    return _challenge_sequence(rng, hard=True)
+
+
+def _quad_hard(rng):
+    return _challenge_quadratic(rng, hard=True)
+
+
+def _system_hard(rng):
+    return _challenge_system(rng, hard=True)
+
+
 def gen_challenge(level, rng):
     families = {
         1: [_challenge_sequence, _challenge_word, _challenge_quadratic],
         2: [_challenge_word, _challenge_quadratic, _challenge_system],
         3: [_challenge_quadratic, _challenge_system, _challenge_word],
         4: [_challenge_system, _challenge_quadratic, _challenge_word],
-        5: [_challenge_system, _challenge_quadratic, _challenge_word],
+        5: [_challenge_system, _challenge_quadratic, _challenge_word, _challenge_percent_back],
+        6: [_quad_hard, _system_hard, _challenge_word, _challenge_percent_back],
+        7: [_system_hard, _quad_hard, _seq_hard, _challenge_percent_back],
+        8: [_quad_hard, _system_hard, _challenge_word],
+        9: [_system_hard, _quad_hard, _challenge_percent_back],
+        10: [_quad_hard, _system_hard, _seq_hard],
     }
     pool = families.get(int(level), families[2])
     return [rng.choice(pool)(rng)]
@@ -469,7 +693,7 @@ def gen_challenge(level, rng):
 
 def generate_lesson(kind, level, seed):
     rng = random.Random(seed)
-    level = max(1, min(5, int(level)))
+    level = max(MIN_LEVEL, min(MAX_LEVEL, int(level)))
     if kind == "warmup":
         return gen_warmup(level, rng, 5)
     if kind == "equation":

@@ -60,6 +60,7 @@ def main():
             "MATHQUEST_DB": os.path.join(tmp, f"{name}.db"),
             "MATHQUEST_PORT": str(port),
             "MATHQUEST_NODE_NAME": node,
+            "MATHQUEST_ADMIN_USERS": "alice,bob",
             "MATHQUEST_MATRIX_ENABLED": "0",
         })
         log = open(os.path.join(tmp, f"{name}.log"), "w")
@@ -92,6 +93,13 @@ def main():
         lb_b = req(base_b + "/api/v1/leaderboard", headers=hb)["leaderboard"]
         assert {r["name"] for r in lb_b} == {"bob"}, lb_b
         print("independence check ok (B sees only itself)")
+
+        # leaderboard scopes: friends = only the peer's players, local = only own server
+        fr = req(base_a + "/api/v1/leaderboard?scope=friends", headers=h)
+        assert fr["scope"] == "friends" and {r["name"] for r in fr["leaderboard"]} == {"bob"}, fr
+        lo = req(base_a + "/api/v1/leaderboard?scope=local", headers=h)
+        assert lo["scope"] == "local" and {r["name"] for r in lo["leaderboard"]} == {"alice"}, lo
+        print("scopes ok: friends={bob}, local={alice}")
         print("FEDERATION OK")
     finally:
         for p, log in procs:
