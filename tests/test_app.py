@@ -713,5 +713,12 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class RequestTimeoutTests(unittest.TestCase):
+    def test_handler_has_socket_timeout(self):
+        self.assertIsNotNone(getattr(server.Handler, "timeout", None))
+        self.assertGreater(server.Handler.timeout, 0)
+        self.assertLessEqual(server.Handler.timeout, 60)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -83,6 +83,10 @@ def _user_from_request(handler):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MathQuest/" + SERVER_VERSION
+    # Sockets with a half-sent body (Content-Length larger than what arrives) would
+    # otherwise block their worker thread forever. StreamRequestHandler applies this
+    # timeout to the connection; BaseHTTPRequestHandler closes it on socket.timeout.
+    timeout = 20
 
     # ---------------------------------------------------------------- helpers
     def log_message(self, fmt, *args):  # noqa: A003
