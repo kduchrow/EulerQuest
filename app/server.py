@@ -307,6 +307,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("Zu viele Login-Versuche – bitte eine Minute warten", 429)
             if path == "/api/v1/register" and not _RL.allow(f"register:{_client_ip(self)}", 40, 60):
                 raise ApiError("Zu viele Registrierungen – bitte kurz warten", 429)
+            # public / sensitive endpoints: per-IP windows (in-memory)
+            public_limits = {
+                "/api/v1/verify/receipt": ("verify-receipt", 120),
+                "/api/v1/checkpoint": ("checkpoint", 60),
+                "/api/v1/bridge/answer": ("bridge-answer", 240),
+                "/api/v1/bridge/tasks": ("bridge-tasks", 120),
+                "/api/v1/bridge/weekly": ("bridge-weekly", 120),
+                "/api/v1/chat": ("chat", 240),
+                "/api/v1/answer": ("answer", 600),
+                "/mcp": ("mcp", 600),
+                "/api/v1/mcp": ("mcp", 600),
+            }
+            if path in public_limits:
+                key, limit = public_limits[path]
+                if not _RL.allow(f"{key}:{_client_ip(self)}", limit, 60):
+                    raise ApiError("Zu viele Anfragen – bitte kurz warten", 429)
             if path == "/api/v1/register":
                 uid = auth.register(uname, _text(body.get("password"), 200, coerce=False))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
