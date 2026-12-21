@@ -118,11 +118,11 @@ def main():
         print("validators on B:", [(v["name"], v["credits"], v["source"]) for v in vals["validators"]])
         assert vals["validators"][0]["credits"] >= 3, vals
 
-        # A sees B's credits (counted from B's public attestation list)
+        # A sees B's credits only from confirmations A can verify itself (no self-reported lists)
         vals_a = req(a + "/api/v1/validators", headers=h)
         b_row = [v for v in vals_a["validators"] if not v["self"]][0]
         print("peer B as seen from A:", b_row["credits"], b_row["source"])
-        assert b_row["credits"] >= 3 and b_row["source"] == "counted", b_row
+        assert b_row["credits"] >= 3 and b_row["source"] == "verified", b_row
 
         # 5) checkpoint + notarisation by peer
         cp = req(a + "/api/v1/checkpoints", "POST", {}, headers=h)["checkpoint"]
