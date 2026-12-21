@@ -139,6 +139,9 @@ def evaluate(receipt, evidence):
     tasks = evidence.get("tasks")
     if not isinstance(tasks, list) or not tasks:
         return {"valid": False, "expected_xp": None, "errors": ["keine Aufgaben im Beleg"]}
+    if any(not isinstance(task, dict) for task in tasks):
+        # unauthenticated endpoint: garbage task entries must be a verdict, never a 500
+        return {"valid": False, "expected_xp": None, "errors": ["Aufgaben müssen Objekte sein"]}
     for i, task in enumerate(tasks):
         task_dict = {
             "kind": task.get("kind", ""),
