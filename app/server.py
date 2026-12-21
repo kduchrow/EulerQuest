@@ -8,10 +8,10 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
+from . import admin, auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.5.0"
 
 
 class ApiError(Exception):
@@ -127,7 +127,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, engine.federation_export())
             if path == "/api/v1/me":
                 user = _user_from_request(self)
-                return self._send(200, {"user": {"id": user["id"], "username": user["username"], "matrix_user": user["matrix_user"]}, **engine.stats(user["id"])})
+                return self._send(200, {
+                    "user": {"id": user["id"], "username": user["username"], "matrix_user": user["matrix_user"],
+                             "is_admin": admin.is_admin(user)},
+                    **engine.stats(user["id"]),
+                })
             if path == "/api/v1/daily":
                 user = _user_from_request(self)
                 return self._send(200, engine.daily_state(user["id"]))
@@ -155,6 +159,12 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path == "/api/v1/verify/attested":
                 return self._send(200, {"attested": ledger.attested_public(100)})
+            if path == "/api/v1/admin/users":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, {"users": admin.list_users(),
+                                        "admin_users": sorted(admin.admin_usernames())})
             if path == "/api/v1/validators":
                 _user_from_request(self)
                 return self._send(200, {"validators": engine.validators(), "credit_daily_cap": ledger.CREDIT_DAILY_CAP})
@@ -236,6 +246,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"meta": auth.revoke_api_key(user["id"], kid)})
                 key, meta = auth.rotate_api_key(user["id"], kid)
                 return self._send(200, {"key": key, "meta": meta, "keys": auth.list_api_keys(user["id"])})
+            am = re.match(r"^/api/v1/admin/users/([^/]+)/(delete|rename|restore)$", path)
+            if am:
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                target = urllib.parse.unquote(am.group(1))
+                action = am.group(2)
+                if action == "delete":
+                    return self._send(200, admin.delete_user(target, body.get("confirm"), user))
+                if action == "rename":
+                    return self._send(200, admin.rename_user(target, body.get("new_username")))
+                return self._send(200, admin.restore_user(target))
             if path == "/api/v1/verify/receipt":
                 return self._send(200, ledger.accept_receipt(body))
             if path == "/api/v1/checkpoint":

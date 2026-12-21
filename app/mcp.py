@@ -93,6 +93,16 @@ ADMIN_TOOLS = [
         },
     },
     {
+        "name": "admin_restore_user",
+        "description": "Admin: restore a soft-deleted account (login must be re-established; keys stay revoked).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"username": {"type": "string"}},
+            "required": ["username"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "admin_rename_user",
         "description": "Admin: rename an account (old receipts keep the old username text).",
         "inputSchema": {
@@ -143,6 +153,8 @@ def _call_tool(user, name, arguments):
             return admin.delete_user(arguments.get("username"), arguments.get("confirm"), user)
         if name == "admin_rename_user":
             return admin.rename_user(arguments.get("username"), arguments.get("new_username"))
+        if name == "admin_restore_user":
+            return admin.restore_user(arguments.get("username"))
         raise ValueError(f"unknown tool: {name}")
     if name == "get_daily":
         return _slim_daily(user["id"])

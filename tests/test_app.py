@@ -503,5 +503,58 @@ class AdminTests(unittest.TestCase):
             os.environ.pop("MATHQUEST_ADMIN_USERS", None)
 
 
+class AdminApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def req(self, method, path, body=None, token=None):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
+                                   data=json.dumps(body).encode() if body is not None else None, method=method)
+        r.add_header("Content-Type", "application/json")
+        if token:
+            r.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode() or "{}")
+
+    def test_admin_page_endpoints(self):
+        uname = "adm" + uuid.uuid4().hex[:5]
+        tok = self.req("POST", "/api/v1/register", {"username": uname, "password": "test1234"})[1]["token"]
+        st, me = self.req("GET", "/api/v1/me", token=tok)
+        self.assertFalse(me["user"]["is_admin"])
+        self.assertEqual(self.req("GET", "/api/v1/admin/users", token=tok)[0], 403)
+        os.environ["MATHQUEST_ADMIN_USERS"] = uname
+        try:
+            st, me = self.req("GET", "/api/v1/me", token=tok)
+            self.assertTrue(me["user"]["is_admin"])
+            st, data = self.req("GET", "/api/v1/admin/users", token=tok)
+            self.assertEqual(st, 200)
+            self.assertIn(uname, [u["username"] for u in data["users"]])
+            ghost = "g" + uuid.uuid4().hex[:6]
+            self.req("POST", "/api/v1/register", {"username": ghost, "password": "test1234"})
+            st, r = self.req("POST", f"/api/v1/admin/users/{ghost}/rename", {"new_username": ghost + "x"}, token=tok)
+            self.assertEqual(st, 200, r)
+            st, r = self.req("POST", f"/api/v1/admin/users/{ghost}x/delete", {"confirm": ghost + "x"}, token=tok)
+            self.assertEqual(st, 200, r)
+            self.assertEqual(r["mode"], "hard")
+            names = [u["username"] for u in self.req("GET", "/api/v1/admin/users", token=tok)[1]["users"]]
+            self.assertNotIn(ghost + "x", names)
+            other = "nonadmin" + uuid.uuid4().hex[:4]
+            tok2 = self.req("POST", "/api/v1/register", {"username": other, "password": "test1234"})[1]["token"]
+            self.assertEqual(self.req("POST", "/api/v1/admin/users/x/delete", {"confirm": "x"}, token=tok2)[0], 403)
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

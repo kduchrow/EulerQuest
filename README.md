@@ -76,6 +76,7 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/verify/attested` | public: what this node has attested |
 | POST | `/api/v1/receipts/verify` | resubmit pending receipts to peers |
 | GET | `/api/v1/validators` | server leaderboard: witness credits (own + friend servers) |
+| GET/POST | `/api/v1/admin/users` (`/delete`, `/rename`, `/restore`) | admin tools (see “Admin tools”) |
 | POST | `/api/v1/ledger/reverify` | re-send every own receipt to all peers (catch-up audit) |
 | GET/POST | `/api/v1/checkpoints` | local ledger checkpoints / create + publish one now |
 | POST | `/api/v1/checkpoint` | public: a peer stores our checkpoint (notarisation) |
@@ -335,7 +336,18 @@ tool exists at all — a regular player key cannot even see them.
 |---|---|
 | `admin_list_users` | all accounts: points, streak, created/last, deleted flag, lessons/receipts/active keys |
 | `admin_delete_user {username, confirm}` | hard-deletes accounts **without receipts** (lesson rows gone too); accounts **with receipts** are soft-deleted: `users.deleted_at` set, sessions and API keys revoked, hidden from leaderboard/export — receipts stay so the hash chain remains verifiable. `confirm` must repeat the username; you cannot delete yourself. |
+| `admin_restore_user {username}` | clears the soft-delete flag (sessions/API keys stay revoked, log in again) |
 | `admin_rename_user {username, new_username}` | renames an account (login uses the new name; existing receipts keep the old username text) |
+
+**Web UI (admin page):** when the logged-in account is an admin (`is_admin` in `GET /api/v1/me`), the
+app shows the card “🛠 Admin – Benutzer”: every account with points/streak/lessons/receipts/keys
+and buttons *Rename*, *Delete* (asks to repeat the username; hard delete without receipts, soft with
+receipts) and *Restore*. Same operations via HTTP:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/admin/users` | admin only: user list |
+| POST | `/api/v1/admin/users/{name}/delete` · `/rename` · `/restore` | admin only (403 otherwise); body `{confirm}` / `{new_username}` |
 
 Example with any MCP client: `tools/call` → `{"name":"admin_delete_user","arguments":{"username":"ghost","confirm":"ghost"}}`.
 Deleted or soft-deleted accounts can no longer log in and their API keys stop working.

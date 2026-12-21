@@ -85,6 +85,17 @@ def delete_user(username, confirm, actor):
     return {"username": user["username"], "mode": "hard", "lessons_removed": len(lessons)}
 
 
+def restore_user(username):
+    user = _user(username)
+    if not user:
+        raise ValueError("user not found")
+    if not user["deleted_at"]:
+        return {"username": user["username"], "restored": False, "note": "not deleted"}
+    db.execute("UPDATE users SET deleted_at=NULL WHERE id=?", (user["id"],))
+    return {"username": user["username"], "restored": True,
+            "note": "sessions and API keys stay revoked; log in again"}
+
+
 def rename_user(username, new_username):
     user = _user(username)
     if not user:

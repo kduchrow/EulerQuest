@@ -156,6 +156,16 @@
 
     <div class="bubble" id="eulerBubble">Euler: „Bereit für heute?“</div>
 
+    <div class="card hidden" id="adminCard">
+      <div class="lesson-head">
+        <div class="lesson-title">🛠 Admin – Benutzer</div>
+        <button class="ghost small" onclick="loadAdmin()">Aktualisieren</button>
+      </div>
+      <p class="muted" style="font-size:13px">Nur für Admins. Ohne Belege = endgültig gelöscht; mit Belegen = ausgeblendet (die Hash-Kette bleibt prüfbar).</p>
+      <div id="adminMsg" class="muted" style="font-size:13px"></div>
+      <div id="adminUsers"></div>
+    </div>
+
     <div id="lessons"></div>
 
     <div class="grid2">
@@ -315,6 +325,7 @@ function render(me, daily) {
     box.appendChild(el);
   });
 
+  if (me.user && me.user.is_admin) loadAdmin();
   if (daily.day_complete) mood("Euler: „Tag geschafft – Streak " + daily.streak + " 🔥. Sehr schön.“");
   else if (daily.lessons.every(l => l.status === "done")) mood("Euler: „Alles erledigt für heute. Ich bin beeindruckt.“");
   else mood("Euler: „Heute warten 3 Einheiten. Fang mit dem Aufwärmen an.“");
@@ -375,6 +386,57 @@ async function loadFriends() {
   } catch (e) { /* ignore */ }
 }
 
+
+
+async function loadAdmin() {
+  try {
+    const data = await api("/admin/users");
+    $("adminCard").classList.remove("hidden");
+    $("adminUsers").innerHTML = (data.users || []).map(u => {
+      const info = `${u.points} P · 🔥${u.streak} · ${u.lessons} Lektionen · ${u.receipts} Belege${u.active_api_keys ? " · " + u.active_api_keys + " Key(s)" : ""}`;
+      const ops = u.deleted
+        ? `<button class="ghost small" onclick="adminRestore('${u.username}')">Wiederherstellen</button>`
+        : `<button class="ghost small" onclick="adminRename('${u.username}')">Umbenennen</button>
+           <button class="ghost small" onclick="adminDelete('${u.username}')">Löschen</button>`;
+      return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)">
+        <b>${escapeHtml(u.username)}</b>${u.deleted ? ` <span class="bad">gelöscht</span>` : ""}
+        <span class="muted" style="font-size:13px">${info}</span>
+        <span style="margin-left:auto">${ops}</span>
+      </div>`;
+    }).join("") || `<div class="muted">Keine Benutzer.</div>`;
+  } catch (e) {
+    if (String(e.message).includes("Admin")) $("adminCard").classList.add("hidden");
+  }
+}
+
+async function adminDelete(name) {
+  const confirmName = prompt("Zum Löschen den Benutzernamen wiederholen:", "");
+  if (confirmName === null) return;
+  try {
+    const res = await api("/admin/users/" + encodeURIComponent(name) + "/delete", { method: "POST", body: JSON.stringify({ confirm: confirmName }) });
+    $("adminMsg").textContent = res.mode === "hard" ? "„" + name + "“ gelöscht (" + res.lessons_removed + " Lektionen entfernt)."
+      : "„" + name + "“ soft-deleted (" + res.kept_receipts + " Belege bleiben in der Hash-Kette).";
+    await refreshAll();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminRename(name) {
+  const newName = prompt("Neuer Benutzername für „" + name + "“:", name);
+  if (newName === null || newName.trim() === "" || newName === name) return;
+  try {
+    await api("/admin/users/" + encodeURIComponent(name) + "/rename", { method: "POST", body: JSON.stringify({ new_username: newName.trim() }) });
+    $("adminMsg").textContent = "„" + name + "“ → „" + newName.trim() + "“ umbenannt (alte Belege behalten den alten Namen im Text).";
+    await refreshAll();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminRestore(name) {
+  try {
+    const res = await api("/admin/users/" + encodeURIComponent(name) + "/restore", { method: "POST", body: "{}" });
+    $("adminMsg").textContent = res.restored ? "„" + name + "“ wiederhergestellt – neu einloggen (Keys bleiben widerrufen)." : "War nicht gelöscht.";
+    await refreshAll();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
 
 async function loadKeys() {
   try {
