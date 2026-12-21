@@ -49,7 +49,7 @@ def main():
         a, b = "http://127.0.0.1:8492", "http://127.0.0.1:8493"
         wait(a)
         wait(b)
-        tok = req(a + "/api/v1/register", "POST", {"username": "kevin", "password": "test1234"})["token"]
+        tok = req(a + "/api/v1/register", "POST", {"username": "alice", "password": "test1234"})["token"]
         h = {"Authorization": "Bearer " + tok}
         req(a + "/api/v1/friends", "POST", {"name": "Node B", "url": b}, headers=h)
 

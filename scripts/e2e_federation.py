@@ -54,7 +54,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="mqfede-")
     port_a, port_b = 8490, 8491
     procs = []
-    for name, port, node in (("a", port_a, "kevins-node"), ("b", port_b, "daniels-node")):
+    for name, port, node in (("a", port_a, "alice-node"), ("b", port_b, "bob-node")):
         env = dict(os.environ)
         env.update({
             "MATHQUEST_DB": os.path.join(tmp, f"{name}.db"),
@@ -70,27 +70,27 @@ def main():
         wait_healthy(base_a)
         wait_healthy(base_b)
 
-        tok_a, me_a = play(base_a, os.path.join(tmp, "a.db"), "kevin")
-        tok_b, me_b = play(base_b, os.path.join(tmp, "b.db"), "daniel")
+        tok_a, me_a = play(base_a, os.path.join(tmp, "a.db"), "alice")
+        tok_b, me_b = play(base_b, os.path.join(tmp, "b.db"), "bob")
         print("node A player:", me_a["username"], me_a["points"], "pts")
         print("node B player:", me_b["username"], me_b["points"], "pts")
 
         # A adds B as friend
         h = {"Authorization": "Bearer " + tok_a}
-        req(base_a + "/api/v1/friends", "POST", {"name": "Daniels Server", "url": base_b}, headers=h)
+        req(base_a + "/api/v1/friends", "POST", {"name": "Bob's server", "url": base_b}, headers=h)
         lb = req(base_a + "/api/v1/leaderboard", headers=h)["leaderboard"]
         print("leaderboard on A:")
         for row in lb:
             print(f"  - {row['name']} ({row['server']}) {row['points']} P, streak {row['streak']}")
         names = {r["name"] for r in lb}
         servers = {r["server"] for r in lb}
-        assert {"kevin", "daniel"} <= names, names
-        assert {"kevins-node", "daniels-node"} <= servers, servers
+        assert {"alice", "bob"} <= names, names
+        assert {"alice-node", "bob-node"} <= servers, servers
 
         # B's own leaderboard does not know A (no friendship yet) -> proves independence
         hb = {"Authorization": "Bearer " + tok_b}
         lb_b = req(base_b + "/api/v1/leaderboard", headers=hb)["leaderboard"]
-        assert {r["name"] for r in lb_b} == {"daniel"}, lb_b
+        assert {r["name"] for r in lb_b} == {"bob"}, lb_b
         print("independence check ok (B sees only itself)")
         print("FEDERATION OK")
     finally:

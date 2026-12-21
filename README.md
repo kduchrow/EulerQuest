@@ -1,112 +1,119 @@
 # MathQuest 🦉
 
-Gamifizierter Mathe-Trainer im Duolingo-Stil — aber dezentral: jeder betreibt
-seinen eigenen Server, Freunde werden als Peers hinzugefügt, der Highscore wird
-geteilt. Reines Python (Stdlib) + SQLite, kein Build, keine Abhängigkeiten.
+A gamified math trainer in the spirit of Duolingo — but decentralized: everyone
+runs their own server, friends are added as peers, and the highscore is shared.
+Pure Python (stdlib only) + SQLite, no build step, no dependencies.
 
-## Drei Einheiten pro Tag
+## Three units per day
 
-1. **🧠 Aufwärmen** — 5 Kopfrechen-Aufgaben (Level 1–5, adaptiv)
-2. **✏️ Gleichung** — 3 Gleichungen nach x auflösen (Level 1–5, adaptiv)
-3. **🔥 Herausforderung** — 1 Aufgabe *über* deinem Level (Quadratik, lineares
-   System, Prozent-/Textaufgabe, Folge). Scheitern ist ok: es gibt Punkte fürs
-   Versuchen und danach eine Schritt-für-Schritt-Erklärung.
+1. **🧠 Warm-up** — 5 mental-arithmetic tasks (level 1–5, adaptive)
+2. **✏️ Equation** — 3 equations to solve for x (level 1–5, adaptive)
+3. **🔥 Challenge** — 1 task *above* your level (quadratic, linear system,
+   percentage/word problem, sequence). Failing is fine: you get points for
+   attempting, followed by a step-by-step explanation.
 
-Feedback pro Einheit (`!leicht` / `!ok` / `!schwer` bzw. Buttons im Web)
-verschiebt das Level der **nächsten** Einheit dieses Typs um ±1.
+Feedback per unit (`!leicht` / `!ok` / `!schwer`, or buttons in the web UI) shifts
+the level of the **next** unit of that type by ±1.
 
-### Punkte & Streak (XP-Engine v1, siehe `app/xp.py`)
+### Points & streak (XP engine v1, see `app/xp.py`)
 
-- **Grund-XP = `KIND_BASE × Level`**: Aufwärmen 2, Gleichung 4, Herausforderung 10 — Aufwärmen/Gleichung nur bei richtig, Herausforderung schon für den Versuch
-- **Korrekt-Bonus (nur Herausforderung)**: `20 × Level`
-- **Zeitbonus (nur bei richtig)**: `min(Level, Zielsekunden − gebrauchte Sekunden)`, Ziele 15 s / 40 s / 180 s; ohne gemessene Zeit kein Bonus. Die Zeit läuft ab dem Moment, in dem die Aufgabe die nächste offene ist (`tasks.served_at` → `elapsed_ms`).
-- **Beispiel Level 2**: Aufwärmen 5×(4+2)=30, Gleichung 3×(8+2)=30, Herausforderung 20+40+2=62 → **122 XP/Tag** maximal
-- **Streak**: zählt, sobald Aufwärmen **und** Gleichung eines Tages fertig sind
-- Die Regeln stehen als reine Funktionen in `app/xp.py` (kein I/O) — damit kann jeder andere Knoten dieselbe Zahl nachrechnen (siehe „Dezentrale XP-Validierung“).
+- **Base XP = `KIND_BASE × level`**: warm-up 2, equation 4, challenge 10 —
+  warm-up/equation only when correct, challenge already for an attempt
+- **Correct bonus (challenge only)**: `20 × level`
+- **Time bonus (correct answers only)**: `min(level, target seconds − seconds
+  taken)`, targets 15 s / 40 s / 180 s; no measured time, no bonus. Timing
+  starts when a task becomes the next open one (`tasks.served_at` → `elapsed_ms`).
+- **Example, level 2**: warm-up 5×(4+2)=30, equation 3×(8+2)=30, challenge
+  20+40+2=62 → **122 XP per day** maximum
+- **Streak**: counts once warm-up **and** equation of a day are finished
+- The rules are pure functions in `app/xp.py` (no I/O) — so any other node can
+  recompute the same number (see “Decentralized XP validation”).
 
-## Architektur
+## Architecture
 
 ```
 app/
-  db.py          SQLite-Schema (users, sessions, days, lessons, tasks, peers, meta, api_keys, receipts, attestations)
-  auth.py        PBKDF2-Passwörter, Session-Tokens, Matrix-MXID → Account, MCP-API-Keys
-  xp.py          deterministische XP-Engine (Engine-Version 1)
-  ledger.py      XP-Belege, Hash-Kette, Peer-Verifikation (Issue #2)
-  mcp.py         MCP-Server (JSON-RPC 2.0, Tools) für KI-Agenten (Issue #1)
-  generators.py  Aufgaben-Generatoren + toleranter Antwort-Checker
-  engine.py      Tages-Sets, Punkte, Streak, Feedback/Level, Föderation
-  chat.py        Chat-Befehle (gemeinsam für Matrix-Bot und Web-UI)
-  matrix_bot.py  Matrix-Client (login/sync/send) + Tages-Scheduler
-  wolfram.py     optionale Wolfram|Alpha-Anreicherung
-  server.py      HTTP-Server, JSON-API, statische UI
-  static/index.html  Web-UI inkl. Maskottchen „Euler“ (Inline-SVG)
+  db.py          SQLite schema (users, sessions, days, lessons, tasks, peers, meta, api_keys, receipts, attestations)
+  auth.py        PBKDF2 passwords, session tokens, Matrix MXID → account, MCP API keys
+  xp.py          deterministic XP engine (engine version 1)
+  ledger.py      XP receipts, hash chain, peer verification (issue #2)
+  mcp.py         MCP server (JSON-RPC 2.0, tools) for AI agents (issue #1)
+  generators.py  task generators + tolerant answer checker
+  engine.py      daily sets, points, streak, feedback/level, federation
+  chat.py        chat commands (shared by Matrix bot and web UI)
+  matrix_bot.py  Matrix client (login/sync/send) + daily scheduler
+  wolfram.py     optional Wolfram|Alpha enrichment
+  server.py      HTTP server, JSON API, static UI
+  static/index.html  web UI incl. mascot “Euler” (inline SVG)
 ```
 
-Chat und Web teilen sich `chat.handle_chat()` — derselbe Text, derselbe Flow.
+Web and chat share `chat.handle_chat()` — same text, same flow.
 
 ## API (v1)
 
-Alle geschützten Endpunkte: `Authorization: Bearer <token>`.
+All protected endpoints: `Authorization: Bearer <token>` (session token or
+MCP API key `mqk_…`).
 
-| Methode | Pfad | Zweck |
+| Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/v1/register` | `{username, password}` → `{token}` |
 | POST | `/api/v1/login` | `{username, password}` → `{token}` |
-| GET | `/api/v1/me` | Punkte, Streak, Level, Quote |
-| GET | `/api/v1/daily` | heutige 3 Einheiten inkl. offener Aufgaben |
-| POST | `/api/v1/answer` | `{lesson_id, answer}` oder `{lesson_id, seq, answer}` |
+| GET | `/api/v1/me` | points, streak, levels, accuracy |
+| GET | `/api/v1/daily` | today's 3 units incl. open tasks |
+| POST | `/api/v1/answer` | `{lesson_id, answer}` or `{lesson_id, seq, answer}` |
 | POST | `/api/v1/feedback` | `{lesson_id, feedback: easy\|ok\|hard}` |
-| POST | `/api/v1/chat` | `{text}` → Chat-Antwort (Befehle wie im Bot) |
-| GET | `/api/v1/leaderboard` | lokale Spieler + Freundeserver |
-| GET/POST | `/api/v1/friends` | Freundeserver listen / hinzufügen |
-| GET | `/api/v1/federation/export` | öffentlicher Score-Export |
-| GET | `/api/v1/node` | Knoten-Identität, Features |
-| GET | `/api/v1/health` | Healthcheck |
-| GET/POST | `/api/v1/keys` | MCP-API-Keys listen (maskiert) / erzeugen (Key nur einmal in der Antwort) |
-| POST | `/api/v1/keys/{id}/revoke` · `/rotate` | Key widerrufen / rotieren |
-| POST | `/mcp` · `/api/v1/mcp` | MCP-Endpunkt (JSON-RPC 2.0), Auth per `mqk_`-Key |
-| POST | `/api/v1/verify/receipt` | öffentlich: Beleg + Evidenz nachrechnen (Peer-Verifikation) |
-| GET | `/api/v1/ledger` | eigene Belege (Hash-Kette, Status, Bestätigungen) |
-| GET | `/api/v1/verify/attested` | öffentlich: was dieser Knoten bestätigt hat |
-| POST | `/api/v1/receipts/verify` | ausstehende Belege erneut bei Peers vorlegen |
-| POST | `/api/v1/bridge/tasks` | `X-Bridge-Key` → Tagesaufgaben-Text (Cron-Bridge, ohne Login) |
-| POST | `/api/v1/bridge/answer` | `X-Bridge-Key` → Chat-Text gegen `chat.handle_chat`, `ignored` bei Smalltalk |
-| POST | `/api/v1/admin/announce` | `X-Admin-Key` → tägliche Nachricht an alle Matrix-User |
+| POST | `/api/v1/chat` | `{text}` → chat reply (commands as in the bot) |
+| GET | `/api/v1/leaderboard` | local players + friend servers |
+| GET/POST | `/api/v1/friends` | list / add friend servers |
+| GET | `/api/v1/federation/export` | public score export |
+| GET | `/api/v1/node` | node identity, features |
+| GET | `/api/v1/health` | health check |
+| GET/POST | `/api/v1/keys` | list MCP API keys (masked) / create one (key shown only in this response) |
+| POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
+| POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
+| POST | `/api/v1/verify/receipt` | public: recompute a receipt + evidence (peer verification) |
+| GET | `/api/v1/ledger` | own receipts (hash chain, status, confirmations) |
+| GET | `/api/v1/verify/attested` | public: what this node has attested |
+| POST | `/api/v1/receipts/verify` | resubmit pending receipts to peers |
+| POST | `/api/v1/bridge/tasks` | `X-Bridge-Key` → daily task text (cron bridge, no login) |
+| POST | `/api/v1/bridge/answer` | `X-Bridge-Key` → chat text through `chat.handle_chat`, `ignored` on small talk |
+| POST | `/api/v1/admin/announce` | `X-Admin-Key` → daily message to all Matrix users |
 
-## Chat-Befehle (Matrix oder Web)
+## Chat commands (Matrix or web)
 
 ```
-!heute            heutige Einheiten
-!1 <antwort>      Aufwärmen
-!2 <antwort>      Gleichung
-!3 <antwort>      Herausforderung
-<antwort>         ohne Präfix → nächste offene Aufgabe
-!leicht !ok !schwer   Feedback zur letzten Einheit
-!erklärung        Rechenweg der letzten Aufgabe
-!me               Statistik
-!highscore        Bestenliste inkl. Freunde
-!hilfe            Übersicht
+!heute            today's units        (aliases: !daily)
+!1 <answer>       warm-up
+!2 <answer>       equation
+!3 <answer>       challenge
+<answer>          no prefix → next open task
+!leicht !ok !schwer   feedback on the last unit
+!erklärung        worked solution of the last task
+!me               stats                (alias: !stats)
+!highscore        leaderboard incl. friends  (alias: !lb)
+!hilfe            overview             (alias: !help)
 ```
 
-## Dezentral / Föderation
+## Decentralized / federation
 
-- Jeder Knoten hat eine eigene `node_id` und eine eigene SQLite-Datei.
-- Ein Peer ist nichts weiter als eine URL. Hinzufügen:
-  `POST /api/v1/friends {"name": "Daniels Server", "url": "https://math.daniel.tld"}`
-- Beim Leaderboard wird `/api/v1/federation/export` des Peers geholt
-  (60 s Cache, Fehler werden pro Peer gespeichert und nicht fatal).
-- Export enthält nur `name, points, streak, best_streak, level_sum` — keine
-  Passwörter, keine Aufgabendaten.
-- PoC-Grenze: Export ist unauthentifiziert (LAN/öffentlich lesbar). Für echten
-  Betrieb Signatur/Shared-Secret pro Peer nachrüsten.
+- Every node has its own `node_id` and its own SQLite file.
+- A peer is just a URL. Add one with
+  `POST /api/v1/friends {"name": "Alice's server", "url": "https://peer.example.org"}`.
+- The leaderboard fetches the peer's `/api/v1/federation/export`
+  (60 s cache; errors are stored per peer and never fatal).
+- The export contains only `name, points, confirmed_points, streak, best_streak,
+  level_sum` — no passwords, no task data.
+- PoC limit: the export is unauthenticated (readable on the LAN / publicly).
+  For production, add signing / a shared secret per peer.
 
-## Starten
+## Running
 
 ```bash
 python3 run.py                     # http://0.0.0.0:8488
-MATHQUEST_PORT=8489 python3 run.py # zweiter Knoten zum Testen
+MATHQUEST_PORT=8489 python3 run.py # second node for testing
 python3 -m unittest discover -s tests
-python3 scripts/e2e_federation.py  # zwei Knoten + Freundschaft + Highscore
+python3 scripts/e2e_federation.py  # two nodes + friendship + highscore
+python3 scripts/e2e_consensus.py   # two nodes + receipt peer confirmation
 ```
 
 Docker:
@@ -115,168 +122,183 @@ Docker:
 docker compose up -d --build
 ```
 
-## Matrix-Bot (Nachrichten & Antworten im Chat)
+## Matrix bot (messages & answers in chat)
 
-`matrix_bot.py` ist ein vollwertiger Client (Client-Server-API, Long-Poll
-`/sync`, stdlib-only). Er braucht einen eigenen Matrix-Account, z. B.
-`@euler:matrix.awaysome.de`, und entweder `MATHQUEST_MATRIX_TOKEN` oder
+`matrix_bot.py` is a full client (client-server API, long-poll `/sync`,
+stdlib-only). It needs its own Matrix account, e.g.
+`@mathquest-bot:matrix.example.org`, and either `MATHQUEST_MATRIX_TOKEN` or
 `MATHQUEST_MATRIX_USER` + `MATHQUEST_MATRIX_PASSWORD`.
 
-Ablauf:
-1. Tages-Scheduler erzeugt um `notify_hour` (Default 08:00) die Einheiten und
-   schickt sie als DM an alle verknüpften Matrix-User.
-2. Antworten im DM werden direkt vom Server verarbeitet (`!1 42`, `42`, …).
-3. Der erste Kontakt per `!start` legt automatisch einen lokalen Account an
-   (MXID → `users.matrix_user`), kein Web-Login nötig.
+Flow:
+1. The daily scheduler creates the units at `notify_hour` (default 08:00) and
+   sends them as a DM to every linked Matrix user.
+2. Answers in the DM are processed by the server directly (`!1 42`, `42`, …).
+3. The first contact via `!start` creates a local account automatically
+   (MXID → `users.matrix_user`), no web login needed.
 
-Ohne Bot-Credentials läuft alles andere normal weiter; die tägliche Nachricht
-lässt sich dann per `POST /api/v1/admin/announce` auslösen.
+Without bot credentials everything else keeps working; the daily message can
+then be triggered via `POST /api/v1/admin/announce`.
 
-## Zustellung in den Chat (ohne Matrix-Bot)
+## Chat delivery without a Matrix bot
 
-MathQuest braucht **keinen** Matrix-Zugriff. Der Hermes-Cron-Job
-`mathquest-daily` (täglich 08:00, `no_agent`) ruft
-`POST /api/v1/bridge/tasks` mit `X-Bridge-Key` und liefert die Antwort
-verbatim in den Chat. Antworten aus dem Chat gehen über
-`POST /api/v1/bridge/answer` zurück; `looks_like_answer()` filtert Smalltalk
-heraus (`{"ignored": true}`), damit normale Nachrichten nie als Lösung gelten.
+MathQuest needs **no** Matrix access at all. A cron job (e.g. Hermes cron,
+`no_agent`) calls `POST /api/v1/bridge/tasks` with `X-Bridge-Key` at 08:00 and
+delivers the answer verbatim into the chat. Answers from chat go back through
+`POST /api/v1/bridge/answer`; `looks_like_answer()` filters out small talk
+(`{"ignored": true}`) so ordinary messages never count as a solution.
 
 Helper:
 
 ```bash
-python3 scripts/bridge.py tasks          # Tages-Nachricht
-python3 scripts/bridge.py answer "42"    # Antwort weiterleiten (IGNORED bei Smalltalk)
+python3 scripts/bridge.py tasks          # daily message
+python3 scripts/bridge.py answer "42"    # forward an answer (IGNORED on small talk)
 ```
 
-Der optionale Matrix-Bot (`app/matrix_bot.py`, `MATHQUEST_MATRIX_*`) bleibt
-als Alternative erhalten, ist aber standardmäßig aus (`MATHQUEST_MATRIX_ENABLED=0`).
+The optional Matrix bot (`app/matrix_bot.py`, `MATHQUEST_MATRIX_*`) stays
+available as an alternative but is off by default (`MATHQUEST_MATRIX_ENABLED=0`).
 
 ## Wolfram|Alpha
 
-`WOLFRAM_APP_ID` aktiviert die Full-Results-API (`v2/query`, `format=plaintext`).
-Für Challenge-Aufgaben (Quadratik, lineares System, Folgen) wird ein
-Quervergleich angehängt („Wolfram|Alpha: x = 2, x = 3“); Generative
-Textaufgaben werden übersprungen, weil die Short-Answer-Pods dort unzuverlässig
-sind. Generiert und geprüft wird immer lokal — ohne Key läuft alles weiter.
-Echte Step-by-Step-Pods sind eine Pro-Funktion der API und nicht eingebunden.
+`WOLFRAM_APP_ID` enables the Full Results API (`v2/query`, `format=plaintext`).
+For challenge tasks (quadratic, linear system, sequences) a cross-check line
+is appended (“Wolfram|Alpha: x = 2, x = 3”); free-text word problems are
+skipped because the short-answer pods are unreliable there. Tasks are always
+generated and graded locally — without a key everything still works. Real
+step-by-step pods are a pro feature of the API and not integrated.
 
 ## Docker
 
 ```bash
-cp .env.example .env   # Werte eintragen
+cp .env.example .env   # fill in values
 docker compose up -d --build
 docker compose ps      # healthcheck: GET /api/v1/health
 ```
 
-Das Image ist `python:3.12-slim`, läuft als Non-Root-User `mq` (UID 1000),
-Daten liegen im Volume `/data` (`MATHQUEST_DB=/data/mathquest.db`).
-`env_file: .env` reicht alle Einstellungen durch; der Port ist 8488.
+The image is `python:3.12-slim`, drops privileges to `PUID`/`PGID` after fixing
+`/data` ownership (default `mq`, UID 1000), stores data in the `/data` volume
+(`MATHQUEST_DB=/data/mathquest.db`). `env_file: .env` passes all settings
+through; the port is 8488.
 
-## Fertiges Image (GHCR) & Unraid
+## Prebuilt image (GHCR) & Unraid
 
-Jeder Push auf `main` baut das Image über GitHub Actions (`.github/workflows/docker.yml`,
-erst Tests, dann Buildx) und schiebt es nach:
+Every push to `main` builds the image via GitHub Actions
+(`.github/workflows/docker.yml`, tests first, then Buildx) and pushes it:
 
 ```
-ghcr.io/kduchrow/mathquest:latest        # immer der letzte main-Stand
-ghcr.io/kduchrow/mathquest:<short-sha>   # Reproduzierbar
-ghcr.io/kduchrow/mathquest:v0.1.0        # Tag-Push (optional)
+ghcr.io/<owner>/mathquest:latest        # always the latest main
+ghcr.io/<owner>/mathquest:<short-sha>   # reproducible
+ghcr.io/<owner>/mathquest:v0.1.0        # tag push (optional)
 ```
 
-**Unraid (Template):** `unraid/mathquest.xml` im Repo. In Unraid:
-Docker → Add Container → Template aus URL laden
-(`https://raw.githubusercontent.com/kduchrow/MathQuest/main/unraid/mathquest.xml`),
-oder die Datei nach `/boot/config/plugins/dockerMan/templates-user/my-MathQuest.xml`
-kopieren und „Add Container" wählen. Wichtige Felder:
+**Unraid (template):** `unraid/mathquest.xml` lives in the repo. In Unraid:
+Docker → Add Container → load template from URL
+(`https://raw.githubusercontent.com/<owner>/MathQuest/main/unraid/mathquest.xml`),
+or copy the file to `/boot/config/plugins/dockerMan/templates-user/my-MathQuest.xml`
+and pick “Add Container”. Key fields:
 
-- **Repository:** `ghcr.io/kduchrow/mathquest:latest`
-- **Port:** `8488` (Web-UI + API, WebUI-Button erscheint im Docker-Tab)
-- **Pfad:** `/data` → `/mnt/user/appdata/mathquest`
-- **Variablen:** `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL` (z. B. `https://math.duchrow.email`),
-  `PUID=99`/`PGID=100` (Unraid appdata-Rechte; der Entrypoint chownt `/data` und dropped dann
-  die Rechte), `TZ=Europe/Berlin`, optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`,
-  `MATHQUEST_BRIDGE_USER`, `MATHQUEST_MATRIX_ENABLED` (Default 0)
+- **Repository:** `ghcr.io/<owner>/mathquest:latest`
+- **Port:** `8488` (web UI + API; a WebUI button appears in the Docker tab)
+- **Path:** `/data` → `/mnt/user/appdata/mathquest`
+- **Variables:** `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL` (e.g.
+  `https://math.example.com`), `PUID=99`/`PGID=100` (Unraid appdata ownership;
+  the entrypoint chowns `/data` then drops privileges), `TZ=Europe/Berlin`,
+  optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`, `MATHQUEST_BRIDGE_USER`,
+  `MATHQUEST_MATRIX_ENABLED` (default 0)
 
-**Updates:** Im Unraid Docker-Tab „Check for Updates" (Vergleich des Digest gegen
-`ghcr.io`). Für automatische Updates per „Docker Autoupdate"/CA-Plugin das gleiche Repo
-mit `:latest` angeben. Ein Löschen des Containers verliert nichts, solange `/data` auf
-`/mnt/user/appdata/mathquest` liegt (SQLite `mathquest.db` inkl. Konten, Punkte, Streak).
+**Updates:** Docker tab → “Check for Updates” (digest comparison against
+`ghcr.io`). For automatic updates use the “Docker Auto-update” plugin or the
+community-apps auto-update with the same `:latest` repo. Removing the container
+loses nothing as long as `/data` points at `/mnt/user/appdata/mathquest`
+(SQLite `mathquest.db` incl. accounts, points, streak).
 
-**Daten umziehen** (z. B. von einer Testinstanz): `data/mathquest.db` in den
-`appdata`-Ordner kopieren, **vorher** Container stoppen, `MATHQUEST_BRIDGE_KEY`
-in der Unraid-Variable auf denselben Wert wie in der bisherigen `.env` setzen –
-der Hermes-Cron spricht die Bridge-API mit diesem Schlüssel an.
+**Migrating data** (e.g. from a test instance): stop the container first, copy
+`data/mathquest.db` into the appdata folder, and set `MATHQUEST_BRIDGE_KEY` in
+the Unraid variables to the same value as in the previous `.env` — the cron
+bridge authenticates against the bridge API with that key.
 
-Für die Chat-Bridge (Hermes-Cron) ist `MATHQUEST_BASE_URL` in der lokalen
-`/opt/data/mathquest/.env` setzbar, z. B. `http://<unraid-ip>:8488` – dann holt der
-08:00-Job die Aufgaben von der Unraid-Instanz statt von `127.0.0.1`.
+For the chat bridge (cron job) the variable `MATHQUEST_BASE_URL` can be set in
+the cron script's environment, e.g. `http://<server-ip>:8488`, so the 08:00 job
+fetches tasks from a remote instance instead of `127.0.0.1`.
 
-## MCP-Server & API-Keys (Issue #1)
+## MCP server & API keys (issue #1)
 
-MathQuest ist ab jetzt ein **MCP-Server** (Model Context Protocol, JSON-RPC 2.0, Streamable
-HTTP ohne Streaming):
+MathQuest is an **MCP server** (Model Context Protocol, JSON-RPC 2.0,
+Streamable HTTP without streaming):
 
-- **Endpunkt:** `POST https://<host>/mcp` (auch `/api/v1/mcp`)
-- **Auth:** `Authorization: Bearer mqk_…` – ein **eigener API-Key pro Account** (nicht der Web-Login).
-- **Keys im Account:** Web-UI → Karte „🔑 MCP & API-Keys" oder API:
+- **Endpoint:** `POST https://<host>/mcp` (also `/api/v1/mcp`)
+- **Auth:** `Authorization: Bearer mqk_…` — a **per-account API key** (not the
+  web login).
+- **Keys in the account:** web UI → card “🔑 MCP & API-Keys”, or via API:
   ```bash
   curl -s -H "Authorization: Bearer <session>" -H "Content-Type: application/json" \
-       -d '{"label":"Hermes"}' https://<host>/api/v1/keys
+       -d '{"label":"my-agent"}' https://<host>/api/v1/keys
   # -> {"key":"mqk_…","meta":{"prefix":"mqk_abc…","masked":"mqk_abc…"}}
   ```
-  Der vollständige Key steht **nur einmal** in dieser Antwort. Gespeichert wird nur der
-  SHA-256-Hash (+ Prefix für die Anzeige) – Klartext ist nicht rekonstruierbar.
-  `POST /api/v1/keys/{id}/rotate` (alter Key wird sofort ungültig) und `/revoke` jederzeit möglich.
-- **Scoping:** Jeder MCP-Aufruf läuft mit dem `user_id` des Keys – Tools können nur die eigenen
-  Daten lesen/schreiben (getestet: Key von Account B sieht nie Account A).
-- **Tools:** `get_daily`, `submit_answer`, `set_feedback`, `get_stats`, `get_leaderboard`, `help`
-- **Beispiel (initialize + Tool-Call):**
+  The full key appears **exactly once** in this response. Only its SHA-256
+  hash (+ prefix for display) is stored — plaintext cannot be recovered.
+  `POST /api/v1/keys/{id}/rotate` (old key invalid immediately) and `/revoke`
+  are available at any time.
+- **Scoping:** every MCP call runs with the key's `user_id` — tools can only
+  read/write that account's data (tested: a key from account B never sees
+  account A).
+- **Tools:** `get_daily`, `submit_answer`, `set_feedback`, `get_stats`,
+  `get_leaderboard`, `help`
+- **Example (initialize + tool call):**
   ```bash
   curl -s -X POST https://<host>/mcp -H "Authorization: Bearer mqk_…" -H "Content-Type: application/json" \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
   curl -s -X POST https://<host>/mcp -H "Authorization: Bearer mqk_…" -H "Content-Type: application/json" \
     -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_daily","arguments":{}}}'
   ```
-  Antworten sind `{"jsonrpc":"2.0","id":…,"result":…}`; Tool-Ergebnisse liegen als JSON-Text in
-  `result.content[0].text`, Tool-Fehler als `result.isError=true`. Notifications (ohne `id`) → 202.
-- **MCP-Client (z. B. Hermes):** HTTP-Server `https://<host>/mcp` mit Header
-  `Authorization: Bearer mqk_…` eintragen – kein SSE/WebSocket nötig.
+  Responses are `{"jsonrpc":"2.0","id":…,"result":…}`; tool results are JSON
+  text in `result.content[0].text`, tool errors have `result.isError=true`.
+  Notifications (no `id`) → 202.
+- **MCP client (e.g. Hermes):** register an HTTP server at `https://<host>/mcp`
+  with header `Authorization: Bearer mqk_…` — no SSE/WebSocket required.
 
-## Dezentrale XP-Validierung (Issue #2)
+## Decentralized XP validation (issue #2)
 
-Ziel: XP-Regeln nachvollziehbar und von fremden Servern nachrechenbar machen, ohne Blockchain.
+Goal: make XP rules transparent and recomputable by foreign servers, without a
+blockchain.
 
-- **Regeln = Code:** `app/xp.py` (Version 1) ist rein deterministisch (Integer, Level 1–5 geclampt,
-  `elapsed_ms // 1000`, keine Zufallszahlen). Formel: Grund-XP `KIND_BASE × Level`, Challenge-Korrekt-Bonus
-  `20 × Level`, Zeitbonus `min(Level, Ziel − Sekunden)` – Details in der Tabelle oben.
-- **Beleg pro abgeschlossener Einheit:** `POST /api/v1/ledger`-Daten kommen automatisch: `receipts`
-  speichert `scope` (Einheit), `xp`, `evidence` (jede Aufgabe mit `prompt`, `expected`, `given`,
-  `correct`, `elapsed_ms`, `kind`, `meta`, `level`), `evidence_hash`, `prev_hash` und `hash` =
-  `sha256(prev_hash + canonical_json(receipt, evidence))`. Die `receipts` bilden eine Hash-Kette.
-- **Nachrechnen durch Peers:** Beim Abschluss einer Einheit schickt der Knoten den Beleg an alle
-  eingetragenen Freundeserver: `POST {peer}/api/v1/verify/receipt`. Der Peer prüft **selbst**:
-  Antwort gegen `check_answer` (Correctness-Flag), `xp.day_xp(evidence)`, `engine_version`, Hash.
-  Ergebnis `{"valid":true,"expected_xp":30}` oder `{"valid":false,"errors":[…]}`, und speichert bei
-  Erfolg eine Attestierung (`GET /api/v1/verify/attested`).
-- **Status:** `confirmed` (genug Peers bestätigt, `MATHQUEST_MIN_CONFIRMATIONS`, Default 1),
-  `pending` (noch keine Bestätigung / kein Peer), `disputed` (ein Peer lehnt ab).
-  Ein `disputed`-Beleg zählt **nicht** in `confirmed_points`.
-- **Highscore:** `users.points` = eigene Gutschrift; `confirmed_points` = Summe der bestätigten
-  Belege. `/api/v1/me`, `/api/v1/federation/export` und `/api/v1/leaderboard` liefern beide;
-  die Web-UI zeigt „Bestätigt" als eigene Kachel. `POST /api/v1/receipts/verify` versucht
-  ausstehende Belege erneut (z. B. wenn ein Peer wieder online ist).
-- **Grenzen (bewusst einfach):** kein BFT-Konsens; eine Mehrheit unehrlicher Peers könnte
-  bestätigen; die Hash-Kette schützt gegen nachträgliche Änderungen nur, soweit Peers die
-  Attestierungen aufbewahren (`attested`). Nächste Stufe wäre: Attestierungen unter Peers
-  austauschen/querprüfen oder Belege in einem öffentlichen Log (GitHub-Issue/Gist) spiegeln.
+- **Rules are code:** `app/xp.py` (version 1) is fully deterministic (integers,
+  level clamped to 1–5, `elapsed_ms // 1000`, no randomness). Formula: base XP
+  `KIND_BASE × level`, challenge correct bonus `20 × level`, time bonus
+  `min(level, target − seconds)` — details in the table above.
+- **Receipt per finished unit:** `POST /api/v1/ledger` data is produced
+  automatically: `receipts` stores `scope` (unit), `xp`, `evidence` (every task
+  with `prompt`, `expected`, `given`, `correct`, `elapsed_ms`, `kind`, `meta`,
+  `level`), `evidence_hash`, `prev_hash` and `hash` =
+  `sha256(prev_hash + canonical_json(receipt, evidence))`. The `receipts` form a
+  hash chain.
+- **Peer recomputation:** when a unit is finished the node sends the receipt to
+  every registered friend server: `POST {peer}/api/v1/verify/receipt`. The peer
+  checks **itself**: the answer against `check_answer` (correctness flag),
+  `xp.day_xp(evidence)`, `engine_version`, and the hash. Result
+  `{"valid":true,"expected_xp":30}` or `{"valid":false,"errors":[…]}`, and it
+  stores an attestation on success (`GET /api/v1/verify/attested`).
+- **Status:** `confirmed` (enough peers agreed, `MATHQUEST_MIN_CONFIRMATIONS`,
+  default 1), `pending` (no confirmation yet / no peer), `disputed` (a peer
+  rejected it). A `disputed` receipt does **not** count towards
+  `confirmed_points`.
+- **Highscore:** `users.points` = own credit; `confirmed_points` = sum of
+  confirmed receipts. `/api/v1/me`, `/api/v1/federation/export` and
+  `/api/v1/leaderboard` expose both; the web UI shows “Confirmed” as its own
+  tile. `POST /api/v1/receipts/verify` retries pending receipts (e.g. when a
+  peer is back online).
+- **Limits (intentionally simple):** no BFT consensus; a majority of dishonest
+  peers could confirm; the hash chain only protects against later modification
+  as long as peers keep their attestations (`attested`). Next step would be to
+  gossip attestations between peers or mirror receipts into a public log.
 
-## Bekannte PoC-Grenzen
+## Known PoC limits
 
-- Kein Passwort-Reset, keine E-Mail, keine Rate-Limits.
-- Föderations-Export ohne Signatur.
-- Feedback wirkt erst auf das nächste Tages-Set.
-- Wolfram nur als Anreicherung, nicht als Aufgabenquelle.
-- XP-Engine v1 ändert die Punktzahlen gegenüber dem ersten PoC (Level-Faktor + Zeitbonus).
-- MCP: kein SSE-Streaming, nur Request/Response; kein OAuth (nur Bearer-Keys).
-- Docker-Image ist gebaut/konfiguriert, aber auf dem Hermes-Host nicht
-  ausführbar getestet (kein Docker-Socket); der gleiche Code läuft nativ.
+- No password reset, no email, no rate limits.
+- Federation export is unsigned.
+- Feedback only takes effect on the next day's set.
+- Wolfram is enrichment only, not a task source.
+- XP engine v1 changes the point values compared to the first PoC (level factor
+  + time bonus).
+- MCP: no SSE streaming, request/response only; no OAuth (bearer keys only).
+- The Docker image is built in CI; local Docker builds require a Docker daemon
+  (the reference deployment ran the same code natively as a process).

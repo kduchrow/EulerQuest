@@ -176,7 +176,7 @@ class BridgeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ["MATHQUEST_BRIDGE_KEY"] = "test-bridge-key"
-        os.environ["MATHQUEST_BRIDGE_USER"] = "kevin"
+        os.environ["MATHQUEST_BRIDGE_USER"] = "player"
         db.init_db()
         cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]

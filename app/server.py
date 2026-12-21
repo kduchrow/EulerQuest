@@ -31,7 +31,7 @@ def _bridge_key_ok(handler):
 
 def _bridge_user():
     """The single chat-facing account the Hermes cron bridge acts as."""
-    name = os.environ.get("MATHQUEST_BRIDGE_USER", "kevin").strip().lower()
+    name = os.environ.get("MATHQUEST_BRIDGE_USER", "player").strip().lower()
     row = db.one("SELECT * FROM users WHERE username=?", (name,))
     if row:
         return row
