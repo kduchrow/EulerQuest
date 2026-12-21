@@ -27,14 +27,17 @@ def reserved_admin_names():
     return {name.strip().lower() for name in raw.split(",") if name.strip()}
 
 
-def register(username, password):
+def register(username, password, bootstrap=None):
     username = (username or "").strip().lower()
     if not username or len(username) < 2:
         raise ValueError("Benutzername zu kurz (min. 2 Zeichen)")
     if not password or len(password) < 4:
         raise ValueError("Passwort zu kurz (min. 4 Zeichen)")
     if username in reserved_admin_names():
-        raise ValueError("Benutzername nicht verfügbar")
+        # admin names are reserved, unless the operator hands out the bootstrap token
+        expected = os.environ.get("MATHQUEST_ADMIN_BOOTSTRAP", "")
+        if not expected or not bootstrap or not secrets.compare_digest(str(bootstrap), expected):
+            raise ValueError("Benutzername reserviert – Bootstrap-Token nötig (MATHQUEST_ADMIN_BOOTSTRAP)")
     if db.one("SELECT id FROM users WHERE username=?", (username,)):
         raise ValueError("Benutzername schon vergeben")
     digest, salt = hash_password(password)
