@@ -221,6 +221,14 @@ def _maybe_complete_day(user_id, day):
     done_kinds = {r["kind"] for r in rows if r["status"] == "done"}
     if not {"warmup", "equation"}.issubset(done_kinds):
         return {"completed": False, "freeze_used": False}
+    # guessing must not earn a streak: each required lesson needs at least one correct answer
+    for kind in ("warmup", "equation"):
+        lesson = db.one("SELECT id FROM lessons WHERE user_id=? AND day=? AND kind=?", (user_id, day, kind))
+        correct = db.one(
+            "SELECT COUNT(*) AS c FROM tasks WHERE lesson_id=? AND correct=1", (lesson["id"],)
+        )["c"]
+        if not correct:
+            return {"completed": False, "freeze_used": False, "reason": "no_correct_answer"}
     day_row = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user_id, day))
     if day_row and day_row["completed"]:
         return {"completed": True, "freeze_used": False}
