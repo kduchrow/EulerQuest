@@ -1,4 +1,6 @@
 """Chat command handling shared by the Matrix bot and the web UI."""
+import re
+
 from . import db, engine, generators, wolfram
 
 LESSON_NO = {"1": "warmup", "2": "equation", "3": "challenge"}
@@ -182,3 +184,32 @@ def handle_chat(user, text):
             reply, _ = _answer_lesson(user, lesson, text)
             return reply
     return "Alles für heute erledigt! 🎉 Morgen gibt's neue Aufgaben.\n" + _status_footer(user["id"])
+
+
+_ANSWER_CHARS = re.compile(r"^[0-9\s,.;:=+\-*/()\[\]²³√πxy]*$")
+_FILLER_WORDS = re.compile(r"\b(und|oder|ist|gleich|undzwar)\b")
+
+
+def looks_like_answer(text):
+    """True if a chat message is plausibly a math answer/command (bridge guard).
+
+    Keeps normal small talk ("klingt gut", "danke") out of the grading path.
+    """
+    t = (text or "").strip()
+    if t.startswith("!"):
+        return True
+    if not t or len(t) > 48 or not re.search(r"\d", t):
+        return False
+    core = _FILLER_WORDS.sub("", t.lower())
+    return bool(_ANSWER_CHARS.match(core))
+
+
+def handle_bridge(user, text):
+    """Entry point for the Hermes cron/webhook bridge.
+
+    Returns {"ignored": True} for messages that are not answers/commands, so a
+    chat relay can fall back to normal conversation.
+    """
+    if not looks_like_answer(text):
+        return {"ignored": True, "reply": None}
+    return {"ignored": False, "reply": handle_chat(user, text)}

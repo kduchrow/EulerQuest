@@ -1,20 +1,22 @@
 services:
   mathquest:
     build: .
+    image: mathquest:0.1.0
     container_name: mathquest
     restart: unless-stopped
     ports:
       - "8488:8488"
+    env_file:
+      - .env
+    environment:
+      # Im Container zeigen die Pfade auf das Volume, nicht auf den Host.
+      MATHQUEST_PORT: "8488"
+      MATHQUEST_DB: /data/mathquest.db
     volumes:
       - ./data:/data
-    environment:
-      MATHQUEST_NODE_NAME: "Kevins Server"
-      MATHQUEST_NODE_URL: "https://math.awaysome.de"
-      # optional: Wolfram|Alpha Short Answers
-      # WOLFRAM_APP_ID: ""
-      # optional: Matrix bot (DM delivery + answering in chat)
-      # MATHQUEST_MATRIX_URL: "https://matrix.awaysome.de"
-      # MATHQUEST_MATRIX_USER: "@euler:matrix.awaysome.de"
-      # MATHQUEST_MATRIX_TOKEN: ""
-      # optional: POST /api/v1/admin/announce guard
-      # MATHQUEST_ADMIN_KEY: ""
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8488/api/v1/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

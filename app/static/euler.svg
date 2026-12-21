@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="132" viewBox="0 0 132 132" aria-label="Euler">
+      <defs>
+        <pattern id="eugrid" width="7" height="7" patternUnits="userSpaceOnUse">
+          <path d="M7 0H0V7" fill="none" stroke="#5b49a8" stroke-width="0.8"/>
+        </pattern>
+        <linearGradient id="eubody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#a48bff"/>
+          <stop offset="1" stop-color="#6f52e0"/>
+        </linearGradient>
+        <clipPath id="euhead"><circle cx="66" cy="52" r="38"/></clipPath>
+        <clipPath id="eubelly"><ellipse cx="66" cy="96" rx="25" ry="22"/></clipPath>
+      </defs>
+      <!-- Ohren -->
+      <path d="M32 36 L40 10 L54 28 Z" fill="#6a4ae0"/>
+      <path d="M100 36 L92 10 L78 28 Z" fill="#6a4ae0"/>
+      <!-- Kopf mit Karopapier-Raster -->
+      <circle cx="66" cy="52" r="38" fill="url(#eubody)"/>
+      <g clip-path="url(#euhead)">
+        <rect x="26" y="12" width="80" height="82" fill="url(#eugrid)" opacity="0.75"/>
+        <g fill="#efe9ff" opacity="0.42" font-family="ui-monospace, monospace" font-weight="700">
+          <text x="34" y="22" font-size="9">1</text>
+          <text x="86" y="26" font-size="9">7</text>
+          <text x="30" y="60" font-size="9">3</text>
+          <text x="96" y="66" font-size="9">π</text>
+          <text x="62" y="16" font-size="8">x²</text>
+          <text x="44" y="86" font-size="9">√2</text>
+          <text x="80" y="86" font-size="9">∞</text>
+        </g>
+      </g>
+      <!-- Körper -->
+      <ellipse cx="66" cy="95" rx="36" ry="32" fill="url(#eubody)"/>
+      <g clip-path="url(#eubelly)">
+        <rect x="38" y="72" width="56" height="46" fill="#1e1745"/>
+        <rect x="38" y="72" width="56" height="46" fill="url(#eugrid)" opacity="0.85"/>
+        <!-- Minidiagramm: Parabel + Punkte -->
+        <path d="M46 104 Q66 78 86 104" fill="none" stroke="#7cf0b4" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="56" cy="96" r="2.4" fill="#ffc857"/>
+        <circle cx="66" cy="90" r="2.4" fill="#ffc857"/>
+        <circle cx="76" cy="96" r="2.4" fill="#ffc857"/>
+      </g>
+      <!-- Augen -->
+      <circle cx="52" cy="50" r="14" fill="#fff"/>
+      <circle cx="82" cy="50" r="14" fill="#fff"/>
+      <circle id="pupilL" cx="54" cy="51" r="6.5" fill="#1d1638"/>
+      <circle id="pupilR" cx="80" cy="51" r="6.5" fill="#1d1638"/>
+      <circle cx="51.5" cy="48.5" r="2" fill="#fff" opacity="0.9"/>
+      <circle cx="77.5" cy="48.5" r="2" fill="#fff" opacity="0.9"/>
+      <!-- Schnabel -->
+      <path d="M58 70 L66 61 L74 70 Z" fill="#ffc857"/>
+      <!-- Füße -->
+      <path d="M52 126 l0 -6 M66 128 l0 -6 M80 126 l0 -6" stroke="#ffc857" stroke-width="3" stroke-linecap="round"/>
+    </svg>

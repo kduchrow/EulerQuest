@@ -3,6 +3,7 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,24 @@ class ApiError(Exception):
         super().__init__(message)
         self.message = message
         self.status = status
+
+
+def _bridge_key_ok(handler):
+    """Shared secret guard for the cron/webhook bridge endpoints."""
+    expected = os.environ.get("MATHQUEST_BRIDGE_KEY", "")
+    given = handler.headers.get("X-Bridge-Key", "")
+    if not expected or not given or not secrets.compare_digest(given, expected):
+        raise ApiError("Bridge-Key fehlt oder falsch", 403)
+
+
+def _bridge_user():
+    """The single chat-facing account the Hermes cron bridge acts as."""
+    name = os.environ.get("MATHQUEST_BRIDGE_USER", "kevin").strip().lower()
+    row = db.one("SELECT * FROM users WHERE username=?", (name,))
+    if row:
+        return row
+    uid = auth.register(name, secrets.token_urlsafe(24))
+    return db.one("SELECT * FROM users WHERE id=?", (uid,))
 
 
 def _user_from_request(handler):
@@ -140,6 +159,23 @@ class Handler(BaseHTTPRequestHandler):
                 user = _user_from_request(self)
                 res = engine.set_feedback(user["id"], body.get("lesson_id"), body.get("feedback"))
                 return self._send(200, res)
+            if path == "/api/v1/bridge/tasks":
+                _bridge_key_ok(self)
+                user = _bridge_user()
+                state = engine.daily_state(user["id"])
+                return self._send(200, {
+                    "day": state["day"],
+                    "message": chat.daily_message(user),
+                    "points": state["points"],
+                    "streak": state["streak"],
+                    "open": sum(l["total"] - l["done"] for l in state["lessons"]),
+                })
+            if path == "/api/v1/bridge/answer":
+                _bridge_key_ok(self)
+                user = _bridge_user()
+                res = chat.handle_bridge(user, body.get("text", ""))
+                s = engine.stats(user["id"])
+                return self._send(200, {**res, "points": s["points"], "streak": s["streak"]})
             if path == "/api/v1/chat":
                 user = _user_from_request(self)
                 return self._send(200, {"reply": chat.handle_chat(user, body.get("text", ""))})

@@ -58,6 +58,8 @@ Alle geschützten Endpunkte: `Authorization: Bearer <token>`.
 | GET | `/api/v1/federation/export` | öffentlicher Score-Export |
 | GET | `/api/v1/node` | Knoten-Identität, Features |
 | GET | `/api/v1/health` | Healthcheck |
+| POST | `/api/v1/bridge/tasks` | `X-Bridge-Key` → Tagesaufgaben-Text (Cron-Bridge, ohne Login) |
+| POST | `/api/v1/bridge/answer` | `X-Bridge-Key` → Chat-Text gegen `chat.handle_chat`, `ignored` bei Smalltalk |
 | POST | `/api/v1/admin/announce` | `X-Admin-Key` → tägliche Nachricht an alle Matrix-User |
 
 ## Chat-Befehle (Matrix oder Web)
@@ -119,12 +121,45 @@ Ablauf:
 Ohne Bot-Credentials läuft alles andere normal weiter; die tägliche Nachricht
 lässt sich dann per `POST /api/v1/admin/announce` auslösen.
 
+## Zustellung in den Chat (ohne Matrix-Bot)
+
+MathQuest braucht **keinen** Matrix-Zugriff. Der Hermes-Cron-Job
+`mathquest-daily` (täglich 08:00, `no_agent`) ruft
+`POST /api/v1/bridge/tasks` mit `X-Bridge-Key` und liefert die Antwort
+verbatim in den Chat. Antworten aus dem Chat gehen über
+`POST /api/v1/bridge/answer` zurück; `looks_like_answer()` filtert Smalltalk
+heraus (`{"ignored": true}`), damit normale Nachrichten nie als Lösung gelten.
+
+Helper:
+
+```bash
+python3 scripts/bridge.py tasks          # Tages-Nachricht
+python3 scripts/bridge.py answer "42"    # Antwort weiterleiten (IGNORED bei Smalltalk)
+```
+
+Der optionale Matrix-Bot (`app/matrix_bot.py`, `MATHQUEST_MATRIX_*`) bleibt
+als Alternative erhalten, ist aber standardmäßig aus (`MATHQUEST_MATRIX_ENABLED=0`).
+
 ## Wolfram|Alpha
 
-`WOLFRAM_APP_ID` aktiviert die Short-Answers-API als Quervergleich in der
-Challenge-Erklärung („Wolfram|Alpha sagt: …“). Die Aufgaben selbst werden
-lokal generiert und geprüft — der PoC funktioniert also auch ohne Key.
-Nächster Ausbauschritt: Full-Results-API für echte Step-by-Step-Pods.
+`WOLFRAM_APP_ID` aktiviert die Full-Results-API (`v2/query`, `format=plaintext`).
+Für Challenge-Aufgaben (Quadratik, lineares System, Folgen) wird ein
+Quervergleich angehängt („Wolfram|Alpha: x = 2, x = 3“); Generative
+Textaufgaben werden übersprungen, weil die Short-Answer-Pods dort unzuverlässig
+sind. Generiert und geprüft wird immer lokal — ohne Key läuft alles weiter.
+Echte Step-by-Step-Pods sind eine Pro-Funktion der API und nicht eingebunden.
+
+## Docker
+
+```bash
+cp .env.example .env   # Werte eintragen
+docker compose up -d --build
+docker compose ps      # healthcheck: GET /api/v1/health
+```
+
+Das Image ist `python:3.12-slim`, läuft als Non-Root-User `mq` (UID 1000),
+Daten liegen im Volume `/data` (`MATHQUEST_DB=/data/mathquest.db`).
+`env_file: .env` reicht alle Einstellungen durch; der Port ist 8488.
 
 ## Bekannte PoC-Grenzen
 
@@ -132,3 +167,5 @@ Nächster Ausbauschritt: Full-Results-API für echte Step-by-Step-Pods.
 - Föderations-Export ohne Signatur.
 - Feedback wirkt erst auf das nächste Tages-Set.
 - Wolfram nur als Anreicherung, nicht als Aufgabenquelle.
+- Docker-Image ist gebaut/konfiguriert, aber auf dem Hermes-Host nicht
+  ausführbar getestet (kein Docker-Socket); der gleiche Code läuft nativ.

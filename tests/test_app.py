@@ -170,5 +170,63 @@ class ApiTests(unittest.TestCase):
         self.assertIn("Euler", html)
 
 
+class BridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["MATHQUEST_BRIDGE_KEY"] = "test-bridge-key"
+        os.environ["MATHQUEST_BRIDGE_USER"] = "kevin"
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def post(self, path, body, key="test-bridge-key"):
+        r = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(), method="POST"
+        )
+        r.add_header("Content-Type", "application/json")
+        if key:
+            r.add_header("X-Bridge-Key", key)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode() or "{}")
+
+    def test_guard_rejects_chat(self):
+        self.assertFalse(chat.looks_like_answer("klingt gut"))
+        self.assertFalse(chat.looks_like_answer("danke dir"))
+        self.assertTrue(chat.looks_like_answer("42"))
+        self.assertTrue(chat.looks_like_answer("x=7, y=9"))
+        self.assertTrue(chat.looks_like_answer("2 und 3"))
+        self.assertTrue(chat.looks_like_answer("!heute"))
+        self.assertTrue(chat.looks_like_answer("-3,5"))
+
+    def test_bridge_requires_key(self):
+        status, data = self.post("/api/v1/bridge/tasks", {}, key="wrong")
+        self.assertEqual(status, 403)
+        status, data = self.post("/api/v1/bridge/tasks", {}, key=None)
+        self.assertEqual(status, 403)
+
+    def test_bridge_tasks_and_answer(self):
+        status, data = self.post("/api/v1/bridge/tasks", {})
+        self.assertEqual(status, 200, data)
+        self.assertIn("Euler", data["message"])
+        self.assertGreaterEqual(data["open"], 1)
+
+        status, data = self.post("/api/v1/bridge/answer", {"text": "klingt gut"})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ignored"])
+
+        status, data = self.post("/api/v1/bridge/answer", {"text": "!me"})
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ignored"])
+        self.assertIn("Punkte", data["reply"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
