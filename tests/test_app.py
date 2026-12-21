@@ -713,5 +713,33 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class QueryTokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def test_token_in_query_string_is_not_accepted(self):
+        uname = "qtok" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        tok = auth.issue_token(uid)
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/v1/me?token={tok}")
+        try:
+            urllib.request.urlopen(r, timeout=5)
+            self.fail("query token was accepted")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 401)
+        r2 = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/v1/me")
+        r2.add_header("Authorization", "Bearer " + tok)
+        with urllib.request.urlopen(r2, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
