@@ -463,8 +463,11 @@ async function loadFriends() {
     const isAdmin = !!(STATE && STATE.me && STATE.me.user && STATE.me.user.is_admin);
     if ($("friendAddBox")) $("friendAddBox").classList.toggle("hidden", !isAdmin);
     $("friendsList").innerHTML = (data.friends || []).map(f =>
-      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}${isAdmin ? ` <button class="ghost small" onclick="removeFriend('${escapeHtml(f.url)}')">Entfernen</button>` : ''}</div>`
+      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}${isAdmin ? ` <button class="ghost small" data-remove-url="${escapeHtml(f.url)}">Entfernen</button>` : ''}</div>`
     ).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
+    $("friendsList").querySelectorAll("button[data-remove-url]").forEach((b) => {
+      b.onclick = () => removeFriend(b.dataset.removeUrl);
+    });
   } catch (e) { /* ignore */ }
 }
 
@@ -493,17 +496,27 @@ async function loadAdmin() {
     $("adminCard").classList.remove("hidden");
     $("adminUsers").innerHTML = (data.users || []).map(u => {
       const info = `${u.points} P · 🔥${u.streak} · ${u.lessons} Lektionen · ${u.receipts} Belege${u.active_api_keys ? " · " + u.active_api_keys + " Key(s)" : ""}`;
+      const safe = escapeHtml(u.username);
       const ops = u.deleted
-        ? `<button class="ghost small" onclick="adminRestore('${u.username}')">Wiederherstellen</button>`
-        : `<button class="ghost small" onclick="adminRename('${u.username}')">Umbenennen</button>
-           <button class="ghost small" onclick="adminSetPassword('${u.username}')">PW setzen</button>
-           <button class="ghost small" onclick="adminDelete('${u.username}')">Löschen</button>`;
+        ? `<button class="ghost small" data-act="restore" data-user="${safe}">Wiederherstellen</button>`
+        : `<button class="ghost small" data-act="rename" data-user="${safe}">Umbenennen</button>
+           <button class="ghost small" data-act="password" data-user="${safe}">PW setzen</button>
+           <button class="ghost small" data-act="delete" data-user="${safe}">Löschen</button>`;
       return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)">
         <b>${escapeHtml(u.username)}</b>${u.deleted ? ` <span class="bad">gelöscht</span>` : ""}
         <span class="muted" style="font-size:13px">${info}</span>
         <span style="margin-left:auto">${ops}</span>
       </div>`;
     }).join("") || `<div class="muted">Keine Benutzer.</div>`;
+    $("adminUsers").querySelectorAll("button[data-act]").forEach((b) => {
+      b.onclick = () => {
+        const name = b.dataset.user;
+        if (b.dataset.act === "rename") adminRename(name);
+        else if (b.dataset.act === "delete") adminDelete(name);
+        else if (b.dataset.act === "password") adminSetPassword(name);
+        else if (b.dataset.act === "restore") adminRestore(name);
+      };
+    });
     loadBackups();
     loadAudit();
   } catch (e) {
