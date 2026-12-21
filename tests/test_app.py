@@ -77,12 +77,18 @@ class GameTests(unittest.TestCase):
 
     def test_feedback_changes_next_level(self):
         state = engine.daily_state(self.user["id"])
+        for lesson in state["lessons"][:2]:
+            for task in lesson["tasks"]:
+                row = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"]))
+                engine.submit_answer(self.user["id"], lesson["id"], row["answer"])
         warmup = [l for l in state["lessons"] if l["kind"] == "warmup"][0]
-        before = self.user["next_warmup"]
+        equation = [l for l in state["lessons"] if l["kind"] == "equation"][0]
+        before = db.one("SELECT next_warmup FROM users WHERE id=?", (self.user["id"],))["next_warmup"]
         res = engine.set_feedback(self.user["id"], warmup["id"], "easy")
         self.assertEqual(res["next_level"], min(10, before + 1))
-        res = engine.set_feedback(self.user["id"], warmup["id"], "hard")
-        self.assertEqual(res["next_level"], max(1, before))
+        before_e = db.one("SELECT next_equation FROM users WHERE id=?", (self.user["id"],))["next_equation"]
+        res = engine.set_feedback(self.user["id"], equation["id"], "hard")
+        self.assertEqual(res["next_level"], max(1, before_e - 1))
 
     def test_chat_flow(self):
         reply = chat.handle_chat(self.user, "!heute")
@@ -145,7 +151,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(res["points"], 6)  # warmup L2: base 4 + time bonus 2
 
         status, res = self.req("POST", "/api/v1/feedback", {"lesson_id": lesson["id"], "feedback": "hard"}, token=token)
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 400)  # feedback requires a finished lesson
+        for task in lesson["tasks"][1:]:
+            row2 = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"]))
+            self.req("POST", "/api/v1/answer", {"lesson_id": lesson["id"], "answer": row2["answer"]}, token=token)
+        status, res = self.req("POST", "/api/v1/feedback", {"lesson_id": lesson["id"], "feedback": "hard"}, token=token)
+        self.assertEqual(status, 200, res)
 
         status, lb = self.req("GET", "/api/v1/leaderboard", token=token)
         self.assertEqual(status, 200)
@@ -711,6 +722,31 @@ class GeneratorL10Tests(unittest.TestCase):
                     self.assertTrue(ok, f"{kind} L{level}: {task['prompt']} -> {task['answer']}")
     def test_levels_go_to_ten(self):
         self.assertEqual(max(generators.LEVELS), 10)
+
+
+class FeedbackAbuseTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+
+    def test_feedback_only_once_and_only_after_done(self):
+        uname = "fb" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        state = engine.daily_state(uid)
+        warmup = state["lessons"][0]
+        before = db.one("SELECT next_warmup FROM users WHERE id=?", (uid,))["next_warmup"]
+        with self.assertRaises(ValueError):
+            engine.set_feedback(uid, warmup["id"], "easy")  # not done yet
+        for t in warmup["tasks"]:
+            ans = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (warmup["id"], t["seq"]))["answer"]
+            engine.submit_answer(uid, warmup["id"], ans)
+        res = engine.set_feedback(uid, warmup["id"], "easy")
+        self.assertEqual(res["next_level"], min(10, before + 1))
+        # repeating the same feedback is idempotent, a different one is rejected
+        res2 = engine.set_feedback(uid, warmup["id"], "easy")
+        self.assertTrue(res2.get("unchanged"))
+        self.assertEqual(db.one("SELECT next_warmup FROM users WHERE id=?", (uid,))["next_warmup"], min(10, before + 1))
+        with self.assertRaises(ValueError):
+            engine.set_feedback(uid, warmup["id"], "hard")
 
 
 if __name__ == "__main__":

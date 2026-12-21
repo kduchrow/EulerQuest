@@ -203,7 +203,10 @@ def handle_chat(user, text):
         lesson = db.one("SELECT * FROM lessons WHERE id=? AND user_id=?", (last, user["id"]))
         if not lesson:
             return "Keine letzte Einheit gefunden."
-        res = engine.set_feedback(user["id"], lesson["id"], fb)
+        try:
+            res = engine.set_feedback(user["id"], lesson["id"], fb)
+        except ValueError as exc:
+            return f"Das ging nicht: {exc}"
         label = {"easy": "zu leicht", "ok": "genau richtig", "hard": "zu schwer"}[fb]
         return f"Notiert: {lesson['kind']} war {label}. Morgen: Level {res['next_level']}."
 
