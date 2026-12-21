@@ -6,7 +6,7 @@ import secrets
 import threading
 from zoneinfo import ZoneInfo
 
-from . import db, generators
+from . import db, generators, ledger, xp
 
 TZ = ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))
 
@@ -65,8 +65,10 @@ def ensure_day(user_id, day=None):
             tasks = generators.generate_lesson(kind, lvl, seed)
             for i, t in enumerate(tasks, start=1):
                 db.execute(
-                    "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation) VALUES(?,?,?,?,?,?,?)",
-                    (lesson_id, i, t["prompt"], t["answer"], t["kind"], json.dumps(t.get("meta") or {}), t.get("explanation") or ""),
+                    "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation, served_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (lesson_id, i, t["prompt"], t["answer"], t["kind"], json.dumps(t.get("meta") or {}),
+                     t.get("explanation") or "", db.now() if i == 1 else None),
                 )
             lessons.append(db.one("SELECT * FROM lessons WHERE id=?", (lesson_id,)))
         return lessons
@@ -150,26 +152,29 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
             task_meta["meta"] = json.loads(task["meta"] or "{}")
         except ValueError:
             task_meta["meta"] = {}
+        now_ts = db.now()
+        elapsed_ms = None
+        if task["served_at"]:
+            elapsed_ms = max(0, (now_ts - int(task["served_at"])) * 1000)
         ok, normalized = generators.check_answer(task_meta, answer)
-        points = 0
-        if lesson["kind"] == "warmup":
-            points = POINTS["warmup"]["per_task"] if ok else 0
-        elif lesson["kind"] == "equation":
-            points = POINTS["equation"]["per_task"] if ok else 0
-        else:
-            points = POINTS["challenge"]["correct"] if ok else POINTS["challenge"]["attempt"]
+        # XP comes from the pure engine (xp.py) so peers can recompute it.
+        points = xp.task_xp(lesson["kind"], lesson["level"], ok, attempted=True, elapsed_ms=elapsed_ms)
 
         db.execute(
-            "UPDATE tasks SET user_answer=?, correct=?, answered_at=?, points=? WHERE id=?",
-            (str(answer).strip()[:200], 1 if ok else 0, db.now(), points, task["id"]),
+            "UPDATE tasks SET user_answer=?, correct=?, answered_at=?, points=?, elapsed_ms=? WHERE id=?",
+            (str(answer).strip()[:200], 1 if ok else 0, now_ts, points, elapsed_ms, task["id"]),
         )
         db.execute("UPDATE lessons SET points_awarded=points_awarded+? WHERE id=?", (points, lesson_id))
         db.execute("UPDATE users SET points=points+? WHERE id=?", (points, user_id))
 
         remaining = next_open_task(lesson_id)
+        if remaining is not None and remaining["served_at"] is None:
+            db.execute("UPDATE tasks SET served_at=? WHERE id=?", (now_ts, remaining["id"]))
         if remaining is None:
             db.execute("UPDATE lessons SET status='done' WHERE id=?", (lesson_id,))
             _maybe_complete_day(user_id, lesson["day"])
+            # issue #2: receipt for this lesson + ask peers to confirm the XP
+            ledger.verify_lesson_async(user_id, lesson_id)
 
         result = {
             "correct": ok,
@@ -239,9 +244,14 @@ def stats(user_id):
         "SELECT COUNT(*) c FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct=1",
         (user_id,),
     )["c"]
+    receipts = ledger.summary(user_id)
     return {
         "username": user["username"],
         "points": user["points"],
+        "confirmed_points": receipts["confirmed"],
+        "pending_points": receipts["pending"],
+        "disputed_points": receipts["disputed"],
+        "receipts": receipts["receipts"],
         "streak": user["streak"],
         "best_streak": user["best_streak"],
         "answered": total_answered,
@@ -265,9 +275,10 @@ def stats(user_id):
 
 def federation_export():
     players = db.query(
-        "SELECT username, points, streak, best_streak, "
+        "SELECT id, username, points, streak, best_streak, "
         "level_warmup + level_equation + level_challenge AS level_sum FROM users ORDER BY points DESC"
     )
+    confirmed = ledger.confirmed_points_map()
     return {
         "node": {
             "id": db.get_meta("node_id"),
@@ -279,6 +290,7 @@ def federation_export():
             {
                 "name": p["username"],
                 "points": p["points"],
+                "confirmed_points": confirmed.get(p["id"], 0),
                 "streak": p["streak"],
                 "best_streak": p["best_streak"],
                 "level_sum": p["level_sum"],
@@ -317,6 +329,7 @@ def leaderboard(user_id, fetch_peers=True):
                 {
                     "name": p.get("name", "?"),
                     "points": int(p.get("points", 0)),
+                    "confirmed_points": int(p.get("confirmed_points", 0)),
                     "streak": int(p.get("streak", 0)),
                     "best_streak": int(p.get("best_streak", 0)),
                     "level_sum": int(p.get("level_sum", 0)),

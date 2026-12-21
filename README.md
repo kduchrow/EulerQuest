@@ -15,20 +15,24 @@ geteilt. Reines Python (Stdlib) + SQLite, kein Build, keine Abhängigkeiten.
 Feedback pro Einheit (`!leicht` / `!ok` / `!schwer` bzw. Buttons im Web)
 verschiebt das Level der **nächsten** Einheit dieses Typs um ±1.
 
-### Punkte & Streak
+### Punkte & Streak (XP-Engine v1, siehe `app/xp.py`)
 
-- Aufwärmen: 2 P pro richtige Aufgabe (max. 10)
-- Gleichung: 8 P pro richtige Aufgabe (max. 24)
-- Herausforderung: 15 P fürs Versuchen, +40 P bei richtig
-- Streak: zählt, sobald Aufwärmen **und** Gleichung eines Tages fertig sind
-- Maximal 74 P pro Tag bei perfekter Leistung
+- **Grund-XP = `KIND_BASE × Level`**: Aufwärmen 2, Gleichung 4, Herausforderung 10 — Aufwärmen/Gleichung nur bei richtig, Herausforderung schon für den Versuch
+- **Korrekt-Bonus (nur Herausforderung)**: `20 × Level`
+- **Zeitbonus (nur bei richtig)**: `min(Level, Zielsekunden − gebrauchte Sekunden)`, Ziele 15 s / 40 s / 180 s; ohne gemessene Zeit kein Bonus. Die Zeit läuft ab dem Moment, in dem die Aufgabe die nächste offene ist (`tasks.served_at` → `elapsed_ms`).
+- **Beispiel Level 2**: Aufwärmen 5×(4+2)=30, Gleichung 3×(8+2)=30, Herausforderung 20+40+2=62 → **122 XP/Tag** maximal
+- **Streak**: zählt, sobald Aufwärmen **und** Gleichung eines Tages fertig sind
+- Die Regeln stehen als reine Funktionen in `app/xp.py` (kein I/O) — damit kann jeder andere Knoten dieselbe Zahl nachrechnen (siehe „Dezentrale XP-Validierung“).
 
 ## Architektur
 
 ```
 app/
-  db.py          SQLite-Schema (users, sessions, days, lessons, tasks, peers, meta)
-  auth.py        PBKDF2-Passwörter, Session-Tokens, Matrix-MXID → Account
+  db.py          SQLite-Schema (users, sessions, days, lessons, tasks, peers, meta, api_keys, receipts, attestations)
+  auth.py        PBKDF2-Passwörter, Session-Tokens, Matrix-MXID → Account, MCP-API-Keys
+  xp.py          deterministische XP-Engine (Engine-Version 1)
+  ledger.py      XP-Belege, Hash-Kette, Peer-Verifikation (Issue #2)
+  mcp.py         MCP-Server (JSON-RPC 2.0, Tools) für KI-Agenten (Issue #1)
   generators.py  Aufgaben-Generatoren + toleranter Antwort-Checker
   engine.py      Tages-Sets, Punkte, Streak, Feedback/Level, Föderation
   chat.py        Chat-Befehle (gemeinsam für Matrix-Bot und Web-UI)
@@ -58,6 +62,13 @@ Alle geschützten Endpunkte: `Authorization: Bearer <token>`.
 | GET | `/api/v1/federation/export` | öffentlicher Score-Export |
 | GET | `/api/v1/node` | Knoten-Identität, Features |
 | GET | `/api/v1/health` | Healthcheck |
+| GET/POST | `/api/v1/keys` | MCP-API-Keys listen (maskiert) / erzeugen (Key nur einmal in der Antwort) |
+| POST | `/api/v1/keys/{id}/revoke` · `/rotate` | Key widerrufen / rotieren |
+| POST | `/mcp` · `/api/v1/mcp` | MCP-Endpunkt (JSON-RPC 2.0), Auth per `mqk_`-Key |
+| POST | `/api/v1/verify/receipt` | öffentlich: Beleg + Evidenz nachrechnen (Peer-Verifikation) |
+| GET | `/api/v1/ledger` | eigene Belege (Hash-Kette, Status, Bestätigungen) |
+| GET | `/api/v1/verify/attested` | öffentlich: was dieser Knoten bestätigt hat |
+| POST | `/api/v1/receipts/verify` | ausstehende Belege erneut bei Peers vorlegen |
 | POST | `/api/v1/bridge/tasks` | `X-Bridge-Key` → Tagesaufgaben-Text (Cron-Bridge, ohne Login) |
 | POST | `/api/v1/bridge/answer` | `X-Bridge-Key` → Chat-Text gegen `chat.handle_chat`, `ignored` bei Smalltalk |
 | POST | `/api/v1/admin/announce` | `X-Admin-Key` → tägliche Nachricht an alle Matrix-User |
@@ -200,11 +211,72 @@ Für die Chat-Bridge (Hermes-Cron) ist `MATHQUEST_BASE_URL` in der lokalen
 `/opt/data/mathquest/.env` setzbar, z. B. `http://<unraid-ip>:8488` – dann holt der
 08:00-Job die Aufgaben von der Unraid-Instanz statt von `127.0.0.1`.
 
+## MCP-Server & API-Keys (Issue #1)
+
+MathQuest ist ab jetzt ein **MCP-Server** (Model Context Protocol, JSON-RPC 2.0, Streamable
+HTTP ohne Streaming):
+
+- **Endpunkt:** `POST https://<host>/mcp` (auch `/api/v1/mcp`)
+- **Auth:** `Authorization: Bearer mqk_…` – ein **eigener API-Key pro Account** (nicht der Web-Login).
+- **Keys im Account:** Web-UI → Karte „🔑 MCP & API-Keys" oder API:
+  ```bash
+  curl -s -H "Authorization: Bearer <session>" -H "Content-Type: application/json" \
+       -d '{"label":"Hermes"}' https://<host>/api/v1/keys
+  # -> {"key":"mqk_…","meta":{"prefix":"mqk_abc…","masked":"mqk_abc…"}}
+  ```
+  Der vollständige Key steht **nur einmal** in dieser Antwort. Gespeichert wird nur der
+  SHA-256-Hash (+ Prefix für die Anzeige) – Klartext ist nicht rekonstruierbar.
+  `POST /api/v1/keys/{id}/rotate` (alter Key wird sofort ungültig) und `/revoke` jederzeit möglich.
+- **Scoping:** Jeder MCP-Aufruf läuft mit dem `user_id` des Keys – Tools können nur die eigenen
+  Daten lesen/schreiben (getestet: Key von Account B sieht nie Account A).
+- **Tools:** `get_daily`, `submit_answer`, `set_feedback`, `get_stats`, `get_leaderboard`, `help`
+- **Beispiel (initialize + Tool-Call):**
+  ```bash
+  curl -s -X POST https://<host>/mcp -H "Authorization: Bearer mqk_…" -H "Content-Type: application/json" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+  curl -s -X POST https://<host>/mcp -H "Authorization: Bearer mqk_…" -H "Content-Type: application/json" \
+    -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_daily","arguments":{}}}'
+  ```
+  Antworten sind `{"jsonrpc":"2.0","id":…,"result":…}`; Tool-Ergebnisse liegen als JSON-Text in
+  `result.content[0].text`, Tool-Fehler als `result.isError=true`. Notifications (ohne `id`) → 202.
+- **MCP-Client (z. B. Hermes):** HTTP-Server `https://<host>/mcp` mit Header
+  `Authorization: Bearer mqk_…` eintragen – kein SSE/WebSocket nötig.
+
+## Dezentrale XP-Validierung (Issue #2)
+
+Ziel: XP-Regeln nachvollziehbar und von fremden Servern nachrechenbar machen, ohne Blockchain.
+
+- **Regeln = Code:** `app/xp.py` (Version 1) ist rein deterministisch (Integer, Level 1–5 geclampt,
+  `elapsed_ms // 1000`, keine Zufallszahlen). Formel: Grund-XP `KIND_BASE × Level`, Challenge-Korrekt-Bonus
+  `20 × Level`, Zeitbonus `min(Level, Ziel − Sekunden)` – Details in der Tabelle oben.
+- **Beleg pro abgeschlossener Einheit:** `POST /api/v1/ledger`-Daten kommen automatisch: `receipts`
+  speichert `scope` (Einheit), `xp`, `evidence` (jede Aufgabe mit `prompt`, `expected`, `given`,
+  `correct`, `elapsed_ms`, `kind`, `meta`, `level`), `evidence_hash`, `prev_hash` und `hash` =
+  `sha256(prev_hash + canonical_json(receipt, evidence))`. Die `receipts` bilden eine Hash-Kette.
+- **Nachrechnen durch Peers:** Beim Abschluss einer Einheit schickt der Knoten den Beleg an alle
+  eingetragenen Freundeserver: `POST {peer}/api/v1/verify/receipt`. Der Peer prüft **selbst**:
+  Antwort gegen `check_answer` (Correctness-Flag), `xp.day_xp(evidence)`, `engine_version`, Hash.
+  Ergebnis `{"valid":true,"expected_xp":30}` oder `{"valid":false,"errors":[…]}`, und speichert bei
+  Erfolg eine Attestierung (`GET /api/v1/verify/attested`).
+- **Status:** `confirmed` (genug Peers bestätigt, `MATHQUEST_MIN_CONFIRMATIONS`, Default 1),
+  `pending` (noch keine Bestätigung / kein Peer), `disputed` (ein Peer lehnt ab).
+  Ein `disputed`-Beleg zählt **nicht** in `confirmed_points`.
+- **Highscore:** `users.points` = eigene Gutschrift; `confirmed_points` = Summe der bestätigten
+  Belege. `/api/v1/me`, `/api/v1/federation/export` und `/api/v1/leaderboard` liefern beide;
+  die Web-UI zeigt „Bestätigt" als eigene Kachel. `POST /api/v1/receipts/verify` versucht
+  ausstehende Belege erneut (z. B. wenn ein Peer wieder online ist).
+- **Grenzen (bewusst einfach):** kein BFT-Konsens; eine Mehrheit unehrlicher Peers könnte
+  bestätigen; die Hash-Kette schützt gegen nachträgliche Änderungen nur, soweit Peers die
+  Attestierungen aufbewahren (`attested`). Nächste Stufe wäre: Attestierungen unter Peers
+  austauschen/querprüfen oder Belege in einem öffentlichen Log (GitHub-Issue/Gist) spiegeln.
+
 ## Bekannte PoC-Grenzen
 
 - Kein Passwort-Reset, keine E-Mail, keine Rate-Limits.
 - Föderations-Export ohne Signatur.
 - Feedback wirkt erst auf das nächste Tages-Set.
 - Wolfram nur als Anreicherung, nicht als Aufgabenquelle.
+- XP-Engine v1 ändert die Punktzahlen gegenüber dem ersten PoC (Level-Faktor + Zeitbonus).
+- MCP: kein SSE-Streaming, nur Request/Response; kein OAuth (nur Bearer-Keys).
 - Docker-Image ist gebaut/konfiguriert, aber auf dem Hermes-Host nicht
   ausführbar getestet (kein Docker-Socket); der gleiche Code läuft nativ.

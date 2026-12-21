@@ -6,13 +6,14 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["MATHQUEST_DB"] = os.path.join(tempfile.mkdtemp(prefix="mqtest-"), "test.db")
 os.environ.setdefault("MATHQUEST_MATRIX_ENABLED", "0")
 
-from app import auth, chat, db, engine, generators, server  # noqa: E402
+from app import auth, chat, db, engine, generators, ledger, mcp, server, xp  # noqa: E402
 
 
 class GeneratorTests(unittest.TestCase):
@@ -65,7 +66,8 @@ class GameTests(unittest.TestCase):
         user = db.one("SELECT * FROM users WHERE id=?", (self.user["id"],))
         self.assertEqual(user["streak"], 1)
         # 10 + 24 + 40 = 74
-        self.assertEqual(user["points"], 74)
+        # xp engine v1 at level 2: warmup 5*(4+2)=30, equation 3*(8+2)=30, challenge 20+40+2=62
+        self.assertEqual(user["points"], 122)
         self.assertTrue(db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (self.user["id"], engine.today()))["completed"])
 
         # challenge: attempt gives points even when wrong
@@ -140,7 +142,7 @@ class ApiTests(unittest.TestCase):
         status, res = self.req("POST", "/api/v1/answer", {"lesson_id": lesson["id"], "answer": row["answer"]}, token=token)
         self.assertEqual(status, 200, res)
         self.assertTrue(res["correct"])
-        self.assertEqual(res["points"], 2)
+        self.assertEqual(res["points"], 6)  # warmup L2: base 4 + time bonus 2
 
         status, res = self.req("POST", "/api/v1/feedback", {"lesson_id": lesson["id"], "feedback": "hard"}, token=token)
         self.assertEqual(status, 200)
@@ -226,6 +228,198 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(data["ignored"])
         self.assertIn("Punkte", data["reply"])
+
+
+class XpTests(unittest.TestCase):
+    def test_rules_are_deterministic(self):
+        self.assertEqual(xp.task_xp("warmup", 2, True, True, 0), 6)          # 2*2 + min(2, 15)
+        self.assertEqual(xp.task_xp("warmup", 2, True, True, 20_000), 4)     # too slow -> no bonus
+        self.assertEqual(xp.task_xp("warmup", 2, False, True, 0), 0)
+        self.assertEqual(xp.task_xp("equation", 3, True, True, 0), 15)       # 4*3 + 3
+        self.assertEqual(xp.task_xp("challenge", 2, False, True, 0), 20)     # attempt counts
+        self.assertEqual(xp.task_xp("challenge", 2, True, True, 0), 62)      # 20 + 40 + 2
+        self.assertEqual(xp.task_xp("challenge", 2, True, True, 999_000), 60)
+        self.assertEqual(xp.task_xp("warmup", 9, True, True, 0), 15)         # level clamped to 5 -> 2*5+5
+        self.assertEqual(xp.task_xp("warmup", 5, True, True, 0), 15)
+        ev = {"engine_version": 1, "tasks": [{"lesson": "warmup", "level": 2, "correct": True,
+                                              "attempted": True, "elapsed_ms": 0}]}
+        self.assertEqual(xp.day_xp(ev), 6)
+        with self.assertRaises(ValueError):
+            xp.day_xp({"engine_version": 99, "tasks": []})
+
+
+class LedgerTests(unittest.TestCase):
+    def test_receipt_and_tamper_detection(self):
+        uname = "ledger" + uuid.uuid4().hex[:6]
+        auth.register(uname, "geheim")
+        user = db.one("SELECT * FROM users WHERE username=?", (uname,))
+        state = engine.daily_state(user["id"])
+        lesson = state["lessons"][0]  # warmup
+        for task in lesson["tasks"]:
+            row = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"]))
+            engine.submit_answer(user["id"], lesson["id"], row["answer"])
+        receipt = db.one("SELECT * FROM receipts WHERE user_id=? ORDER BY seq DESC LIMIT 1", (user["id"],))
+        self.assertIsNotNone(receipt)
+        self.assertEqual(receipt["scope"], "warmup")
+        self.assertEqual(receipt["status"], "pending")  # no peers configured
+        evidence = json.loads(receipt["evidence"])
+        self.assertEqual(receipt["xp"], xp.day_xp(evidence))
+        body = ledger.receipt_body(receipt)
+        res = ledger.evaluate({**body, "prev_hash": receipt["prev_hash"], "hash": receipt["hash"]}, evidence)
+        self.assertTrue(res["valid"], res["errors"])
+        self.assertEqual(res["expected_xp"], receipt["xp"])
+        # inflated claim must be rejected
+        tampered = {**body, "xp": receipt["xp"] + 100, "prev_hash": receipt["prev_hash"], "hash": receipt["hash"]}
+        self.assertFalse(ledger.evaluate(tampered, evidence)["valid"])
+        # wrong correctness flag must be rejected
+        bad_ev = json.loads(json.dumps(evidence))
+        bad_ev["tasks"][0]["correct"] = not bad_ev["tasks"][0]["correct"]
+        self.assertFalse(ledger.evaluate({**body, "prev_hash": receipt["prev_hash"], "hash": receipt["hash"]}, bad_ev)["valid"])
+        # summary counts pending xp for the user
+        self.assertGreaterEqual(ledger.summary(user["id"])["pending"], receipt["xp"])
+
+
+class McpKeyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def req(self, method, path, body=None, token=None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(url, data=data, method=method)
+        r.add_header("Content-Type", "application/json")
+        if token:
+            r.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode() or "{}")
+
+    def setUp(self):
+        self.uname = "mcp" + uuid.uuid4().hex[:6]
+        status, data = self.req("POST", "/api/v1/register", {"username": self.uname, "password": "test1234"})
+        self.assertEqual(status, 201)
+        self.session = data["token"]
+
+    def test_key_lifecycle(self):
+        status, data = self.req("POST", "/api/v1/keys", {"label": "agent"}, token=self.session)
+        self.assertEqual(status, 201, data)
+        key = data["key"]
+        self.assertTrue(key.startswith("mqk_"))
+        self.assertEqual(data["meta"]["masked"], key[:12] + "…")
+        self.assertNotIn("key_hash", data["meta"])
+        # list: only masked metadata, never the full key
+        status, listed = self.req("GET", "/api/v1/keys", token=self.session)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["keys"]), 1)
+        self.assertNotIn(key, json.dumps(listed))
+        # key authenticates API requests as its owner
+        status, me = self.req("GET", "/api/v1/me", token=key)
+        self.assertEqual(status, 200)
+        self.assertEqual(me["username"], self.uname)
+        # rotate: old dies, new works
+        kid = data["meta"]["id"]
+        status, rot = self.req("POST", f"/api/v1/keys/{kid}/rotate", {}, token=self.session)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(rot["key"], key)
+        self.assertEqual(self.req("GET", "/api/v1/me", token=key)[0], 401)
+        self.assertEqual(self.req("GET", "/api/v1/me", token=rot["key"])[0], 200)
+        # revoke
+        kid2 = rot["meta"]["id"]
+        self.assertEqual(self.req("POST", f"/api/v1/keys/{kid2}/revoke", {}, token=self.session)[0], 200)
+        self.assertEqual(self.req("GET", "/api/v1/me", token=rot["key"])[0], 401)
+        status, listed = self.req("GET", "/api/v1/keys", token=self.session)
+        self.assertTrue(all(k["active"] is False for k in listed["keys"] if k["id"] in (kid, kid2)))
+
+    def test_mcp_flow(self):
+        status, data = self.req("POST", "/api/v1/keys", {"label": "mcp"}, token=self.session)
+        key = data["key"]
+
+        def rpc(method, params=None, token=key, mid=1):
+            body = {"jsonrpc": "2.0", "id": mid, "method": method}
+            if params is not None:
+                body["params"] = params
+            return self.req("POST", "/mcp", body, token=token)
+
+        status, init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                          "clientInfo": {"name": "test", "version": "1"}})
+        self.assertEqual(status, 200, init)
+        self.assertEqual(init["result"]["serverInfo"]["name"], "mathquest")
+        self.assertIn("tools", init["result"]["capabilities"])
+        status, tools = rpc("tools/list")
+        names = {t["name"] for t in tools["result"]["tools"]}
+        self.assertTrue({"get_daily", "submit_answer", "get_stats", "set_feedback",
+                         "get_leaderboard", "help"} <= names)
+
+        status, daily = rpc("tools/call", {"name": "get_daily", "arguments": {}}, mid=2)
+        payload = json.loads(daily["result"]["content"][0]["text"])
+        self.assertEqual(len(payload["lessons"]), 3)
+        lesson = payload["lessons"][0]
+        self.assertEqual(lesson["kind"], "warmup")
+        answer = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=1", (lesson["lesson_id"],))["answer"]
+        status, sub = rpc("tools/call", {"name": "submit_answer", "arguments": {
+            "lesson_id": lesson["lesson_id"], "answer": answer}}, mid=3)
+        self.assertFalse(sub["result"]["isError"])
+        sub_payload = json.loads(sub["result"]["content"][0]["text"])
+        self.assertTrue(sub_payload["correct"])
+        self.assertGreater(sub_payload["points"], 0)
+        status, stats = rpc("tools/call", {"name": "get_stats", "arguments": {}}, mid=4)
+        stats_payload = json.loads(stats["result"]["content"][0]["text"])
+        self.assertEqual(stats_payload["username"], self.uname)
+        self.assertGreater(stats_payload["points"], 0)
+        # notification (no id) -> 202, no body needed
+        status, _ = rpc("notifications/initialized", token=key, mid=None)
+        self.assertEqual(status, 202)
+
+    def test_mcp_requires_key_and_is_scoped(self):
+        # no credential at all
+        status, data = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertEqual(status, 401)
+        # a key from another account only ever sees that account
+        uname2 = "mcp" + uuid.uuid4().hex[:6]
+        s2 = self.req("POST", "/api/v1/register", {"username": uname2, "password": "test1234"})[1]["token"]
+        k2 = self.req("POST", "/api/v1/keys", {"label": "x"}, token=s2)[1]["key"]
+        status, res = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                "params": {"name": "get_stats", "arguments": {}}}, token=k2)
+        payload = json.loads(res["result"]["content"][0]["text"])
+        self.assertEqual(payload["username"], uname2)
+        self.assertNotEqual(payload["username"], self.uname)
+
+    def test_verify_receipt_endpoint(self):
+        # a finished warmup lesson on this account
+        daily = self.req("GET", "/api/v1/daily", token=self.session)[1]
+        lesson = daily["lessons"][0]
+        for task in lesson["tasks"]:
+            answer = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"]))["answer"]
+            self.req("POST", "/api/v1/answer", {"lesson_id": lesson["id"], "answer": answer}, token=self.session)
+        import time as _t
+        _t.sleep(0.3)
+        receipt = db.one("SELECT * FROM receipts WHERE scope='warmup' AND username=? ORDER BY seq DESC LIMIT 1", (self.uname,))
+        self.assertIsNotNone(receipt)
+        body = {**ledger.receipt_body(receipt), "prev_hash": receipt["prev_hash"], "hash": receipt["hash"]}
+        status, verdict = self.req("POST", "/api/v1/verify/receipt", {
+            "receipt": body, "evidence": json.loads(receipt["evidence"]),
+            "node_url": "http://peer.test"})
+        self.assertEqual(status, 200)
+        self.assertTrue(verdict["valid"], verdict)
+        self.assertEqual(verdict["expected_xp"], receipt["xp"])
+        # tampered XP is refused
+        bad = dict(body, xp=receipt["xp"] + 50)
+        status, verdict = self.req("POST", "/api/v1/verify/receipt", {
+            "receipt": bad, "evidence": json.loads(receipt["evidence"])})
+        self.assertFalse(verdict["valid"])
+        # our node recorded an attestation for the valid receipt
+        status, att = self.req("GET", "/api/v1/verify/attested")
+        self.assertTrue(any(a["receipt_id"] == receipt["id"] for a in att["attested"]))
 
 
 if __name__ == "__main__":

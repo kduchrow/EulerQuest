@@ -8,10 +8,10 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auth, chat, db, engine, matrix_bot, wolfram
+from . import auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 
 
 class ApiError(Exception):
@@ -39,12 +39,15 @@ def _bridge_user():
     return db.one("SELECT * FROM users WHERE id=?", (uid,))
 
 
-def _user_from_request(handler):
+def _bearer_token(handler):
     hdr = handler.headers.get("Authorization", "")
-    token = hdr[7:].strip() if hdr.lower().startswith("bearer ") else urllib.parse.parse_qs(
-        urllib.parse.urlparse(handler.path).query
-    ).get("token", [None])[0]
-    user = auth.user_from_token(token or "")
+    if hdr.lower().startswith("bearer "):
+        return hdr[7:].strip()
+    return urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query).get("token", [""])[0]
+
+
+def _user_from_request(handler):
+    user = auth.user_from_credential(_bearer_token(handler))
     if not user:
         raise ApiError("Nicht eingeloggt", 401)
     return user
@@ -117,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
                     "version": SERVER_VERSION,
                     "wolfram": wolfram.enabled(),
                     "matrix": matrix_bot.enabled(),
+                    "mcp": True,
+                    "engine_version": xp.ENGINE_VERSION,
                 })
             if path == "/api/v1/federation/export":
                 return self._send(200, engine.federation_export())
@@ -132,6 +137,24 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/friends":
                 _user_from_request(self)
                 return self._send(200, {"friends": engine.list_friends()})
+            if path == "/api/v1/keys":
+                user = _user_from_request(self)
+                return self._send(200, {"keys": auth.list_api_keys(user["id"])})
+            if path == "/api/v1/ledger":
+                user = _user_from_request(self)
+                return self._send(200, {
+                    "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
+                    "engine_version": xp.ENGINE_VERSION,
+                    "receipts": ledger.ledger_public(user["id"]),
+                    "attestations": db.query(
+                        "SELECT receipt_id, peer_url, verdict, detail, created_at FROM attestations "
+                        "WHERE receipt_id IN (SELECT id FROM receipts WHERE user_id=?) ORDER BY id DESC LIMIT 100",
+                        (user["id"],),
+                    ),
+                    "summary": ledger.summary(user["id"]),
+                })
+            if path == "/api/v1/verify/attested":
+                return self._send(200, {"attested": ledger.attested_public(100)})
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -179,6 +202,39 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/chat":
                 user = _user_from_request(self)
                 return self._send(200, {"reply": chat.handle_chat(user, body.get("text", ""))})
+            if path in ("/mcp", "/api/v1/mcp"):
+                token = _bearer_token(self)
+                user = auth.user_from_credential(token)
+                if not user:
+                    return self._send(
+                        401,
+                        {"jsonrpc": "2.0", "id": None,
+                         "error": {"code": -32001, "message": "API-Key fehlt oder ungültig"}},
+                        extra_headers={"WWW-Authenticate": "Bearer"},
+                    )
+                response = mcp.handle(user, body)
+                if response is None:
+                    return self._send(202, {"ok": True})
+                return self._send(200, response)
+            if path == "/api/v1/keys":
+                user = _user_from_request(self)
+                key, meta = auth.create_api_key(user["id"], body.get("label", ""))
+                return self._send(201, {"key": key, "meta": meta, "keys": auth.list_api_keys(user["id"])})
+            m = re.match(r"^/api/v1/keys/([A-Za-z0-9_]+)/(revoke|rotate)$", path)
+            if m:
+                user = _user_from_request(self)
+                kid, action = m.groups()
+                if action == "revoke":
+                    return self._send(200, {"meta": auth.revoke_api_key(user["id"], kid)})
+                key, meta = auth.rotate_api_key(user["id"], kid)
+                return self._send(200, {"key": key, "meta": meta, "keys": auth.list_api_keys(user["id"])})
+            if path == "/api/v1/verify/receipt":
+                return self._send(200, ledger.accept_receipt(body))
+            if path == "/api/v1/receipts/verify":
+                user = _user_from_request(self)
+                ledger.verify_pending(user["id"])
+                return self._send(200, {"summary": ledger.summary(user["id"]),
+                                        "receipts": ledger.ledger_public(user["id"])})
             if path == "/api/v1/friends":
                 _user_from_request(self)
                 friends = engine.add_friend(body.get("name"), body.get("url"))

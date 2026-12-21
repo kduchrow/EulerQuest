@@ -1,0 +1,326 @@
+"""XP receipts, hash-chained ledger and peer verification (issue #2).
+
+Every finished lesson produces a *receipt*: the exact evidence (tasks, given
+answers, correctness, elapsed time) plus the XP the local engine computed.
+Receipts are chained (hash of the previous receipt is part of the next hash)
+and are offered to peer servers for independent recomputation. A receipt only
+counts as `confirmed` when enough peers verified the same XP; a rejecting peer
+marks it `disputed`. This is intentionally a simple, resource-light scheme:
+no blockchain, just reproducible rules + signed-off receipts stored on peers.
+"""
+import hashlib
+import json
+import os
+import secrets
+import threading
+import urllib.request
+
+from . import db, generators, xp
+
+GENESIS = "0" * 64
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _sha256(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def min_confirmations():
+    try:
+        return max(1, int(os.environ.get("MATHQUEST_MIN_CONFIRMATIONS", "1")))
+    except ValueError:
+        return 1
+
+
+def receipt_body(row):
+    """Fields that are committed to by the receipt hash (no evidence)."""
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "day": row["day"],
+        "scope": row["scope"],
+        "engine_version": row["engine_version"],
+        "xp": row["xp"],
+        "created_at": row["created_at"],
+    }
+
+
+def receipt_hash(prev_hash, body, evidence):
+    return _sha256(canonical({"prev_hash": prev_hash, "receipt": body, "evidence": evidence}))
+
+
+# ---------------------------------------------------------------- evidence
+
+
+def _lesson_evidence(lesson):
+    rows = db.query("SELECT * FROM tasks WHERE lesson_id=? ORDER BY seq", (lesson["id"],))
+    tasks = []
+    for t in rows:
+        try:
+            meta = json.loads(t["meta"] or "{}")
+        except ValueError:
+            meta = {}
+        tasks.append({
+            "seq": t["seq"],
+            "lesson": lesson["kind"],
+            "level": lesson["level"],
+            "prompt": t["prompt"],
+            "kind": t["kind"],
+            "meta": meta,
+            "expected": t["answer"],
+            "given": t["user_answer"],
+            "correct": bool(t["correct"]),
+            "attempted": t["correct"] is not None,
+            "elapsed_ms": t["elapsed_ms"],
+        })
+    return {"engine_version": xp.ENGINE_VERSION, "day": lesson["day"], "tasks": tasks}
+
+
+# ---------------------------------------------------------------- recording
+
+
+def record_lesson(user_id, lesson_id):
+    """Create + store the receipt for a finished lesson. Idempotent."""
+    lesson = db.one("SELECT * FROM lessons WHERE id=? AND user_id=?", (lesson_id, user_id))
+    if not lesson or lesson["status"] != "done":
+        return None
+    existing = db.one(
+        "SELECT * FROM receipts WHERE user_id=? AND day=? AND engine_version=? AND scope=?",
+        (user_id, lesson["day"], xp.ENGINE_VERSION, lesson["kind"]),
+    )
+    if existing:
+        return existing
+    user = db.one("SELECT * FROM users WHERE id=?", (user_id,))
+    evidence = _lesson_evidence(lesson)
+    if not evidence["tasks"]:
+        return None
+    total = xp.day_xp(evidence)
+    prev = db.one("SELECT hash FROM receipts ORDER BY seq DESC LIMIT 1")
+    prev_hash = prev["hash"] if prev else GENESIS
+    now = db.now()
+    row_stub = {
+        "id": "r_" + secrets.token_hex(8),
+        "username": user["username"],
+        "day": lesson["day"],
+        "scope": lesson["kind"],
+        "engine_version": xp.ENGINE_VERSION,
+        "xp": total,
+        "created_at": now,
+    }
+    digest = receipt_hash(prev_hash, row_stub, evidence)
+    db.execute(
+        "INSERT INTO receipts(id, user_id, username, day, scope, engine_version, evidence, "
+        "evidence_hash, xp, prev_hash, hash, status, confirmations, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            row_stub["id"], user_id, row_stub["username"], row_stub["day"], row_stub["scope"],
+            row_stub["engine_version"], canonical(evidence), _sha256(canonical(evidence)),
+            total, prev_hash, digest, "pending", 0, now,
+        ),
+    )
+    return db.one("SELECT * FROM receipts WHERE id=?", (row_stub["id"],))
+
+
+# ---------------------------------------------------------------- verification
+
+
+def evaluate(receipt, evidence):
+    """Recompute a receipt from its evidence. Pure + deterministic.
+
+    Returns {"valid": bool, "expected_xp": int|None, "errors": [...]}.
+    """
+    errors = []
+    if int(receipt.get("engine_version", 0)) != xp.ENGINE_VERSION:
+        errors.append(f"engine_version {receipt.get('engine_version')} wird nicht unterstützt")
+        return {"valid": False, "expected_xp": None, "errors": errors}
+    tasks = evidence.get("tasks")
+    if not isinstance(tasks, list) or not tasks:
+        return {"valid": False, "expected_xp": None, "errors": ["keine Aufgaben im Beleg"]}
+    for i, task in enumerate(tasks):
+        task_dict = {
+            "kind": task.get("kind", ""),
+            "answer": task.get("expected", ""),
+            "meta": task.get("meta") or {},
+        }
+        try:
+            recomputed, _ = generators.check_answer(task_dict, task.get("given") or "")
+        except Exception as exc:  # noqa: BLE001 - malformed evidence must not crash a verifier
+            errors.append(f"Aufgabe {i}: Antwort nicht prüfbar ({exc})")
+            continue
+        if recomputed != bool(task.get("correct")):
+            errors.append(f"Aufgabe {i}: correct={task.get('correct')} stimmt nicht mit der Antwort überein")
+    expected = xp.day_xp(evidence)
+    receipt_xp = int(receipt.get("xp", -1))
+    if receipt_xp != expected:
+        errors.append(f"XP {receipt_xp} != nachgerechnet {expected}")
+    body = {k: receipt.get(k) for k in ("id", "username", "day", "scope", "engine_version", "xp", "created_at")}
+    want_hash = receipt_hash(receipt.get("prev_hash", GENESIS), body, evidence)
+    if receipt.get("hash") and receipt.get("hash") != want_hash:
+        errors.append("Beleg-Hash passt nicht zu Inhalt + Vorgänger-Hash")
+    return {"valid": not errors, "expected_xp": expected, "errors": errors}
+
+
+def accept_receipt(payload):
+    """Handle an incoming receipt to verify (peer side). Stores an attestation."""
+    receipt = payload.get("receipt") or {}
+    evidence = payload.get("evidence") or {}
+    result = evaluate(receipt, evidence)
+    node_url = payload.get("node_url") or ""
+    if result["valid"]:
+        try:
+            db.execute(
+                "INSERT INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) VALUES(?,?,?,?,?,?,?)",
+                (str(receipt.get("id")), node_url, str(receipt.get("username")), str(receipt.get("day")),
+                 int(receipt.get("xp", 0)), str(receipt.get("hash")), db.now()),
+            )
+        except Exception:  # noqa: BLE001 - duplicate attestation is fine
+            pass
+    result["engine_version"] = xp.ENGINE_VERSION
+    return result
+
+
+def _post_json(url, payload, timeout=5):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "MathQuest-ledger/1")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def verify_with_peers(receipt_id):
+    """Ask all peer servers to recompute one receipt; update its status."""
+    row = db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
+    if not row:
+        return None
+    peers = db.query("SELECT * FROM peers")
+    if not peers:
+        return row
+    body = receipt_body(row)
+    try:
+        evidence = json.loads(row["evidence"])
+    except ValueError:
+        evidence = {"tasks": []}
+    payload = {
+        "receipt": {**body, "prev_hash": row["prev_hash"], "hash": row["hash"]},
+        "evidence": evidence,
+        "node_url": db.get_meta("node_url") or "",
+    }
+    for peer in peers:
+        verdict, detail = "error", None
+        try:
+            res = _post_json(peer["url"].rstrip("/") + "/api/v1/verify/receipt", payload, timeout=5)
+            if res.get("valid"):
+                verdict, detail = "confirmed", f"xp={res.get('expected_xp')}"
+            else:
+                verdict, detail = "rejected", "; ".join(res.get("errors") or [])[:300]
+        except Exception as exc:  # noqa: BLE001 - a dead peer must not break a lesson
+            detail = str(exc)[:200]
+        db.execute(
+            "INSERT INTO attestations(receipt_id, peer_url, verdict, detail, created_at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(receipt_id, peer_url) DO UPDATE SET verdict=excluded.verdict, "
+            "detail=excluded.detail, created_at=excluded.created_at",
+            (receipt_id, peer["url"], verdict, detail, db.now()),
+        )
+    _apply_status(receipt_id)
+    return db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
+
+
+def _apply_status(receipt_id):
+    rows = db.query(
+        "SELECT verdict, COUNT(*) AS c FROM attestations WHERE receipt_id=? GROUP BY verdict",
+        (receipt_id,),
+    )
+    counts = {r["verdict"]: r["c"] for r in rows}
+    confirmed = counts.get("confirmed", 0)
+    rejected = counts.get("rejected", 0)
+    if rejected:
+        status = "disputed"
+    elif confirmed >= min_confirmations():
+        status = "confirmed"
+    else:
+        status = "pending"
+    db.execute(
+        "UPDATE receipts SET confirmations=?, status=? WHERE id=?",
+        (confirmed, status, receipt_id),
+    )
+
+
+def verify_pending(user_id=None, limit=20):
+    """Retry pending receipts (e.g. when a peer comes back online)."""
+    sql = "SELECT id FROM receipts WHERE status='pending'"
+    args = []
+    if user_id is not None:
+        sql += " AND user_id=?"
+        args.append(user_id)
+    sql += " ORDER BY seq DESC LIMIT ?"
+    args.append(int(limit))
+    for row in db.query(sql, args):
+        try:
+            verify_with_peers(row["id"])
+        except Exception as exc:  # noqa: BLE001
+            print("[ledger] verify error:", exc)
+
+
+def verify_lesson_async(user_id, lesson_id):
+    """Called when a lesson finishes: record the receipt, verify off-thread."""
+    try:
+        receipt = record_lesson(user_id, lesson_id)
+    except Exception as exc:  # noqa: BLE001
+        print("[ledger] record error:", exc)
+        return
+    if not receipt:
+        return
+
+    def _run(rid):
+        try:
+            verify_with_peers(rid)
+        except Exception as exc:  # noqa: BLE001
+            print("[ledger] verify error:", exc)
+
+    threading.Thread(target=_run, args=(receipt["id"],), daemon=True).start()
+
+
+# ---------------------------------------------------------------- views
+
+
+def ledger_public(user_id=None):
+    sql = "SELECT seq, id, username, day, scope, engine_version, evidence_hash, xp, prev_hash, hash, status, confirmations, created_at FROM receipts"
+    args = []
+    if user_id is not None:
+        sql += " WHERE user_id=?"
+        args.append(user_id)
+    sql += " ORDER BY seq"
+    return db.query(sql, args)
+
+
+def attested_public(limit=100):
+    return db.query(
+        "SELECT receipt_id, node_url, username, day, xp, hash, created_at FROM attested ORDER BY id DESC LIMIT ?",
+        (int(limit),),
+    )
+
+
+def summary(user_id, day=None):
+    """Confirmed/pending/disputed XP of a user (optionally for one day)."""
+    sql = "SELECT status, COALESCE(SUM(xp),0) AS xp, COUNT(*) AS n FROM receipts WHERE user_id=?"
+    args = [user_id]
+    if day:
+        sql += " AND day=?"
+        args.append(day)
+    sql += " GROUP BY status"
+    out = {"confirmed": 0, "pending": 0, "disputed": 0, "receipts": 0}
+    for row in db.query(sql, args):
+        out[row["status"]] = int(row["xp"])
+        out["receipts"] += int(row["n"])
+    return out
+
+
+def confirmed_points_map():
+    rows = db.query(
+        "SELECT user_id, COALESCE(SUM(xp),0) AS xp FROM receipts WHERE status='confirmed' GROUP BY user_id"
+    )
+    return {r["user_id"]: int(r["xp"]) for r in rows}

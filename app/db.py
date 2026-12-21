@@ -82,7 +82,55 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    label TEXT,
+    prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS receipts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    day TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    engine_version INTEGER NOT NULL,
+    evidence TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    xp INTEGER NOT NULL,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    confirmations INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE(user_id, day, engine_version, scope)
+);
+CREATE TABLE IF NOT EXISTS attestations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id TEXT NOT NULL,
+    peer_url TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    detail TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE(receipt_id, peer_url)
+);
+CREATE TABLE IF NOT EXISTS attested (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id TEXT NOT NULL,
+    node_url TEXT NOT NULL,
+    username TEXT NOT NULL,
+    day TEXT NOT NULL,
+    xp INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_lessons_user_day ON lessons(user_id, day);
+CREATE INDEX IF NOT EXISTS idx_receipts_user_day ON receipts(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_tasks_lesson ON tasks(lesson_id, seq);
 """
 
@@ -102,6 +150,7 @@ def connect():
 def init_db():
     conn = connect()
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     # node identity (env wins over stale meta; node_id is generated once)
     if not get_meta("node_id"):
@@ -112,6 +161,15 @@ def init_db():
         set_meta("node_name", "lokal")
     if os.environ.get("MATHQUEST_NODE_URL"):
         set_meta("node_url", os.environ["MATHQUEST_NODE_URL"].strip().rstrip("/"))
+
+
+def _migrate(conn):
+    """Add columns that landed after the first schema version."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+    if "served_at" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN served_at INTEGER")
+    if "elapsed_ms" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN elapsed_ms INTEGER")
 
 
 def get_meta(key, default=None):

@@ -61,6 +61,87 @@ def user_from_token(token):
     return row
 
 
+# ---------------------------------------------------------------- API keys (MCP)
+# Per-user keys for MCP/AI agents (issue #1). Stored hashed; the plain key is
+# shown exactly once at creation time.
+
+API_KEY_PREFIX = "mqk_"
+
+
+def _key_hash(key):
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def api_key_meta(row):
+    return {
+        "id": row["id"],
+        "label": row["label"] or "",
+        "prefix": row["prefix"],
+        "masked": row["prefix"] + "…",
+        "created_at": row["created_at"],
+        "last_used_at": row["last_used_at"],
+        "revoked_at": row["revoked_at"],
+        "active": row["revoked_at"] is None,
+    }
+
+
+def create_api_key(user_id, label=""):
+    key = API_KEY_PREFIX + secrets.token_urlsafe(24)
+    kid = "k_" + secrets.token_hex(5)
+    db.execute(
+        "INSERT INTO api_keys(id, user_id, label, prefix, key_hash, created_at) VALUES(?,?,?,?,?,?)",
+        (kid, user_id, (label or "").strip()[:60], key[:12], _key_hash(key), db.now()),
+    )
+    return key, api_key_meta(db.one("SELECT * FROM api_keys WHERE id=?", (kid,)))
+
+
+def list_api_keys(user_id):
+    rows = db.query("SELECT * FROM api_keys WHERE user_id=? ORDER BY created_at DESC", (user_id,))
+    return [api_key_meta(r) for r in rows]
+
+
+def revoke_api_key(user_id, key_id):
+    row = db.one("SELECT * FROM api_keys WHERE id=? AND user_id=?", (key_id, user_id))
+    if not row:
+        raise ValueError("API-Key nicht gefunden")
+    if row["revoked_at"] is None:
+        db.execute("UPDATE api_keys SET revoked_at=? WHERE id=?", (db.now(), key_id))
+    return api_key_meta(db.one("SELECT * FROM api_keys WHERE id=?", (key_id,)))
+
+
+def rotate_api_key(user_id, key_id):
+    row = db.one("SELECT * FROM api_keys WHERE id=? AND user_id=?", (key_id, user_id))
+    if not row:
+        raise ValueError("API-Key nicht gefunden")
+    revoke_api_key(user_id, key_id)
+    return create_api_key(user_id, row["label"] or "")
+
+
+def user_from_api_key(key):
+    if not key or not key.startswith(API_KEY_PREFIX):
+        return None
+    row = db.one(
+        "SELECT k.id AS key_id, k.last_used_at, u.* FROM api_keys k JOIN users u ON u.id=k.user_id "
+        "WHERE k.key_hash=? AND k.revoked_at IS NULL",
+        (_key_hash(key),),
+    )
+    if not row:
+        return None
+    now = db.now()
+    if not row["last_used_at"] or now - row["last_used_at"] > 60:
+        db.execute("UPDATE api_keys SET last_used_at=? WHERE id=?", (now, row["key_id"]))
+    return row
+
+
+def user_from_credential(token):
+    """Session token (web) or MCP API key (mqk_...). Returns a user row or None."""
+    if not token:
+        return None
+    if token.startswith(API_KEY_PREFIX):
+        return user_from_api_key(token)
+    return user_from_token(token)
+
+
 def ensure_matrix_user(matrix_user, display_name=None):
     """Get-or-create a local account for a Matrix MXID."""
     row = db.one("SELECT * FROM users WHERE matrix_user=?", (matrix_user,))
