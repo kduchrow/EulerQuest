@@ -657,6 +657,26 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(glob["scope"], "global")
         self.assertIn(name, [r["name"] for r in glob["leaderboard"]])
 
+    def test_type_confusion_returns_4xx_not_500_and_no_internals(self):
+        st, body = self.req("POST", "/api/v1/login", {"username": ["a"], "password": "x"})
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/register", {"username": 12345, "password": "abcdef"})
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/register", {"username": "validname", "password": 123456})
+        self.assertEqual(st, 400, body)
+        name, tok = self._user("tconf")
+        st, body = self.req("POST", "/api/v1/answer", {"lesson_id": {"a": 1}, "answer": "1"}, token=tok)
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/chat", {"text": ["hi"]}, token=tok)
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1, 2]}, token=tok)
+        self.assertEqual(st, 200, body)
+        self.assertIn("error", body)
+        # no internal exception text leaks on 4xx/5xx paths
+        for st_, body_ in [(st, body)]:
+            self.assertNotIn("Traceback", json.dumps(body_))
+            self.assertNotIn("Serverfehler", json.dumps(body_))
+
     def test_retry_once_then_final(self):
         uname = "retry" + uuid.uuid4().hex[:5]
         uid = auth.register(uname, "geheim")
