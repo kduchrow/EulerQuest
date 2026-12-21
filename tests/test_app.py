@@ -171,6 +171,28 @@ class ApiTests(unittest.TestCase):
         self.assertIn("MathQuest", html)
         self.assertIn("Euler", html)
 
+    def test_pwa_manifest_icons_and_service_worker(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/manifest.json", timeout=5) as resp:
+            manifest = json.loads(resp.read().decode())
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"].split("?")[0], "/")
+        sizes = {i["sizes"] for i in manifest["icons"]}
+        self.assertIn("192x192", sizes)
+        self.assertIn("512x512", sizes)
+        self.assertTrue(any(i.get("purpose") == "maskable" for i in manifest["icons"]))
+        for icon in manifest["icons"]:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{icon['src']}", timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                self.assertGreater(len(r.read()), 100)
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/sw.js", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("addEventListener(\"fetch\"", r.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as r:
+            html = r.read().decode()
+        self.assertIn("apple-touch-icon", html)
+        self.assertIn("beforeinstallprompt", html)
+        self.assertIn("viewport-fit=cover", html)
+
 
 class BridgeTests(unittest.TestCase):
     @classmethod
@@ -657,6 +679,26 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(glob["scope"], "global")
         self.assertIn(name, [r["name"] for r in glob["leaderboard"]])
 
+    def test_type_confusion_returns_4xx_not_500_and_no_internals(self):
+        st, body = self.req("POST", "/api/v1/login", {"username": ["a"], "password": "x"})
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/register", {"username": 12345, "password": "abcdef"})
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/register", {"username": "validname", "password": 123456})
+        self.assertEqual(st, 400, body)
+        name, tok = self._user("tconf")
+        st, body = self.req("POST", "/api/v1/answer", {"lesson_id": {"a": 1}, "answer": "1"}, token=tok)
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/api/v1/chat", {"text": ["hi"]}, token=tok)
+        self.assertEqual(st, 400, body)
+        st, body = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1, 2]}, token=tok)
+        self.assertEqual(st, 200, body)
+        self.assertIn("error", body)
+        # no internal exception text leaks on 4xx/5xx paths
+        for st_, body_ in [(st, body)]:
+            self.assertNotIn("Traceback", json.dumps(body_))
+            self.assertNotIn("Serverfehler", json.dumps(body_))
+
     def test_retry_once_then_final(self):
         uname = "retry" + uuid.uuid4().hex[:5]
         uid = auth.register(uname, "geheim")
@@ -718,6 +760,25 @@ class RequestTimeoutTests(unittest.TestCase):
         self.assertIsNotNone(getattr(server.Handler, "timeout", None))
         self.assertGreater(server.Handler.timeout, 0)
         self.assertLessEqual(server.Handler.timeout, 60)
+
+class HardeningTests(unittest.TestCase):
+    def test_register_rejects_unsafe_usernames(self):
+        for bad in ["<img src=x onerror=alert(1)>", "bob');alert(1)//", "a" * 25, "has space", "emoji😀", "UPPER-Bad!", ""]:
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                auth.register(bad, "geheim")
+        uid = auth.register("Anna-1_x", "geheim")
+        self.assertTrue(uid)
+        with self.assertRaises(ValueError):
+            auth.register("anna-1_x", "geheim")
+
+    def test_admin_ui_uses_data_attributes_not_inline_user_strings(self):
+        html = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "static", "index.html")).read()
+        self.assertNotIn("onclick=\"adminRename('", html)
+        self.assertNotIn("onclick=\"adminDelete('", html)
+        self.assertNotIn("onclick=\"adminSetPassword('", html)
+        self.assertNotIn("onclick=\"adminRestore('", html)
+        self.assertNotIn("onclick=\"removeFriend('", html)
+        self.assertIn('data-act="rename"', html)
 
 
 if __name__ == "__main__":
