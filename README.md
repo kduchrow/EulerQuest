@@ -401,9 +401,12 @@ Deleted or soft-deleted accounts can no longer log in and their API keys stop wo
   land in the `audit` table, shown in the admin card and at
   `GET /api/v1/admin/audit`.
 - **Healthcheck**: Docker `HEALTHCHECK` polls `/api/v1/health`.
-- **PWA**: `static/manifest.json` + `static/sw.js` (network-first, offline shell
-  fallback) make the web UI installable on a phone; touch targets grow below
-  760 px.
+- **PWA / installable app**: `/manifest.json` + `/sw.js` (network-first, offline
+  shell fallback) with PNG icons 192/512 + maskable + apple-touch-icon 180,
+  `display: standalone`, shortcuts ("Heute", "Highscore"), safe-area padding and
+  an in-app "Installieren" card (`beforeinstallprompt`, iOS hint for
+  Share → Add to Home Screen). Chrome reports no installability errors.
+  No app store, no native build – the website *is* the app.
 - **Weekly review**: `!weekly` in chat, or a Sunday cron calling
   `POST /api/v1/bridge/weekly` (`scripts/mathquest_weekly.py`).
 - **Per-kind stats**: `/api/v1/me` now includes `by_kind`

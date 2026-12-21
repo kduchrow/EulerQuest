@@ -1,11 +1,13 @@
 """Auth: PBKDF2 passwords + opaque session tokens."""
 import hashlib
 import os
+import re
 import secrets
 
 from . import db
 
 ITERATIONS = 120_000
+USERNAME_RE = re.compile(r"^[a-z0-9_-]{2,24}$")
 
 
 def hash_password(password, salt=None):
@@ -22,9 +24,11 @@ def check_password(password, digest, salt):
 
 
 def register(username, password):
-    username = (username or "").strip().lower()
+    username = (username or "").strip().lower() if isinstance(username, str) else ""
     if not username or len(username) < 2:
         raise ValueError("Benutzername zu kurz (min. 2 Zeichen)")
+    if not USERNAME_RE.match(username):
+        raise ValueError("Benutzername: 2–24 Zeichen, nur a-z, 0-9, - und _")
     if not password or len(password) < 4:
         raise ValueError("Passwort zu kurz (min. 4 Zeichen)")
     if db.one("SELECT id FROM users WHERE username=?", (username,)):
