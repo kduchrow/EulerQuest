@@ -195,6 +195,8 @@ def handle(user, request):
     if mid is None:
         return None  # notification (e.g. notifications/initialized) – no response
     params = request.get("params") or {}
+    if not isinstance(params, dict):
+        return _error(mid, -32602, "params muss ein Objekt sein")
 
     if method == "initialize":
         version = params.get("protocolVersion") or PROTOCOL_VERSION
@@ -212,10 +214,13 @@ def handle(user, request):
         return _result(mid, {"tools": tools})
     if method == "tools/call":
         name = params.get("name")
-        if not name:
+        if not isinstance(name, str) or not name:
             return _error(mid, -32602, "params.name fehlt")
+        arguments = params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            return _error(mid, -32602, "params.arguments muss ein Objekt sein")
         try:
-            payload = _call_tool(user, name, params.get("arguments") or {})
+            payload = _call_tool(user, name, arguments)
             return _result(mid, {
                 "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
                 "isError": False,
