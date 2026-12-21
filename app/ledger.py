@@ -9,6 +9,7 @@ marks it `disputed`. This is intentionally a simple, resource-light scheme:
 no blockchain, just reproducible rules + signed-off receipts stored on peers.
 """
 import hashlib
+import re
 import json
 import os
 import secrets
@@ -168,17 +169,24 @@ def evaluate(receipt, evidence):
 
 def accept_receipt(payload):
     """Handle an incoming receipt to verify (peer side). Stores an attestation."""
-    receipt = payload.get("receipt") or {}
-    evidence = payload.get("evidence") or {}
+    receipt = payload.get("receipt") if isinstance(payload.get("receipt"), dict) else {}
+    evidence = payload.get("evidence") if isinstance(payload.get("evidence"), dict) else {}
     result = evaluate(receipt, evidence)
-    node_url = payload.get("node_url") or ""
+    node_url = str(payload.get("node_url") or "")[:200]
+    if result["valid"]:
+        # bound the stored strings: this endpoint is unauthenticated
+        for field in ("id", "username", "day", "hash"):
+            if len(str(receipt.get(field) or "")) > 120:
+                result["valid"] = False
+                result["errors"] = list(result.get("errors") or []) + ["feld zu lang"]
+                break
     if result["valid"]:
         try:
             db.execute(
                 "INSERT OR IGNORE INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) "
                 "VALUES(?,?,?,?,?,?,?)",
-                (str(receipt.get("id")), node_url, str(receipt.get("username")), str(receipt.get("day")),
-                 int(receipt.get("xp", 0)), str(receipt.get("hash")), db.now()),
+                (str(receipt.get("id"))[:120], node_url, str(receipt.get("username"))[:120],
+                 str(receipt.get("day"))[:40], int(receipt.get("xp", 0)), str(receipt.get("hash"))[:120], db.now()),
             )
         except Exception:  # noqa: BLE001 - duplicate attestation is fine
             pass
@@ -436,10 +444,13 @@ def _publish_checkpoint(cp, throttle_s=0):
     return sent
 
 
+MAX_NOTARISED_PER_ISSUER_DAY = 200
+
+
 def accept_checkpoint(payload):
     """Peer side: store a checkpoint another node sent us (notarisation)."""
-    cp = payload.get("checkpoint") or {}
-    node = payload.get("node") or {}
+    cp = payload.get("checkpoint") if isinstance(payload.get("checkpoint"), dict) else {}
+    node = payload.get("node") if isinstance(payload.get("node"), dict) else {}
     try:
         day = str(cp["day"])
         seq = int(cp["seq"])
@@ -448,11 +459,26 @@ def accept_checkpoint(payload):
         total = int(cp["total_xp"])
     except (KeyError, TypeError, ValueError):
         return {"stored": False, "error": "incomplete checkpoint"}
-    issuer = str(node.get("url") or node.get("id") or "")
+    # reject malformed shapes early: this endpoint is unauthenticated
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        return {"stored": False, "error": "invalid day"}
+    if not re.match(r"^[0-9a-f]{64}$", tip):
+        return {"stored": False, "error": "invalid tip_hash"}
+    if not (0 <= seq <= 10_000_000 and 0 <= count <= 10_000_000 and 0 <= total <= 10_000_000_000):
+        return {"stored": False, "error": "invalid numbers"}
+    issuer = str(node.get("url") or node.get("id") or "")[:200]
+    node_id = str(node.get("id") or "")[:64]
+    if not issuer:
+        return {"stored": False, "error": "issuer missing"}
+    used = db.one(
+        "SELECT COUNT(*) AS c FROM notarised WHERE issuer_url=? AND day=?", (issuer, day)
+    )["c"]
+    if used >= MAX_NOTARISED_PER_ISSUER_DAY:
+        return {"stored": False, "error": "limit reached for this issuer/day"}
     db.execute(
         "INSERT OR IGNORE INTO notarised(issuer_url, issuer_node_id, day, seq, tip_hash, receipt_count, total_xp, received_at) "
         "VALUES(?,?,?,?,?,?,?,?)",
-        (issuer, str(node.get("id") or ""), day, seq, tip, count, total, db.now()),
+        (issuer, node_id, day, seq, tip, count, total, db.now()),
     )
     return {"stored": True}
 
