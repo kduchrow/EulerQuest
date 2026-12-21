@@ -42,6 +42,42 @@ def _client_ip(handler):
     return handler.client_address[0] if handler.client_address else "?"
 
 
+def _text(value, max_len=200, coerce=True):
+    """Coerce a JSON field to a bounded string; scalars may be coerced, other types rejected."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        raise ApiError("Feld muss Text sein")
+    if isinstance(value, (int, float)):
+        if not coerce:
+            raise ApiError("Feld muss Text sein")
+        value = str(value)
+    if not isinstance(value, str):
+        raise ApiError("Feld muss Text sein")
+    if len(value) > max_len:
+        raise ApiError("Feld zu lang")
+    return value
+
+
+def _id(value, name="id"):
+    """Scalar id (lesson ids are short strings like l_abcd, seq is numeric)."""
+    if isinstance(value, bool) or value is None or not isinstance(value, (str, int)):
+        raise ApiError(f"{name} ungültig")
+    text = str(value).strip()
+    if not text or len(text) > 64:
+        raise ApiError(f"{name} ungültig")
+    return text
+
+
+def _int_id(value, name="id"):
+    if isinstance(value, bool) or value is None:
+        raise ApiError(f"{name} muss eine Zahl sein")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ApiError(f"{name} muss eine Zahl sein")
+
+
 class ApiError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -104,7 +140,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json_body(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            raise ApiError("Ungültige Content-Length")
+        if length < 0:
+            raise ApiError("Ungültige Content-Length")
         if length > 200_000:
             raise ApiError("Payload zu groß", 413)
         raw = self.rfile.read(length) if length else b"{}"
@@ -244,43 +285,50 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
+        except ValueError as exc:
+            return self._send(400, {"error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
-            return self._send(500, {"error": f"Serverfehler: {exc}"})
+            return self._send(500, {"error": "Interner Serverfehler"})
 
     def do_POST(self):  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
         try:
             body = self._json_body()
+            uname = _text(body.get("username"), 64, coerce=False)
             if path == "/api/v1/login" and not _RL.allow(
-                f"login:{_client_ip(self)}:{(body.get('username') or '').lower()}", 10, 60
+                f"login:{_client_ip(self)}:{uname.lower()}", 10, 60
             ):
                 raise ApiError("Zu viele Login-Versuche – bitte eine Minute warten", 429)
             if path == "/api/v1/register" and not _RL.allow(f"register:{_client_ip(self)}", 40, 60):
                 raise ApiError("Zu viele Registrierungen – bitte kurz warten", 429)
             if path == "/api/v1/register":
-                uid = auth.register(body.get("username"), body.get("password"))
+                uid = auth.register(uname, _text(body.get("password"), 200, coerce=False))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
-                return self._send(200, {"token": auth.login(body.get("username"), body.get("password"))})
+                return self._send(200, {"token": auth.login(uname, _text(body.get("password"), 200, coerce=False))})
             if path == "/api/v1/account/password":
                 user = _user_from_request(self)
                 auth.change_password(
-                    user["id"], body.get("current_password"), body.get("new_password"),
+                    user["id"], _text(body.get("current_password"), 200, coerce=False),
+                    _text(body.get("new_password"), 200, coerce=False),
                     keep_token=_bearer_token(self),
                 )
                 ops.audit(user, "account.password", "")
                 return self._send(200, {"changed": True})
             if path == "/api/v1/answer":
                 user = _user_from_request(self)
-                lesson_id = body.get("lesson_id")
-                if not lesson_id:
-                    raise ApiError("lesson_id fehlt")
-                res = engine.submit_answer(user["id"], lesson_id, body.get("answer"), body.get("seq"))
+                lesson_id = _id(body.get("lesson_id"), "lesson_id")
+                seq = body.get("seq")
+                if seq is not None:
+                    seq = _int_id(seq, "seq")
+                res = engine.submit_answer(user["id"], lesson_id, _text(body.get("answer"), 200), seq)
                 return self._send(200, res)
             if path == "/api/v1/feedback":
                 user = _user_from_request(self)
-                res = engine.set_feedback(user["id"], body.get("lesson_id"), body.get("feedback"))
+                res = engine.set_feedback(
+                    user["id"], _id(body.get("lesson_id"), "lesson_id"), _text(body.get("feedback"), 16)
+                )
                 return self._send(200, res)
             if path == "/api/v1/bridge/tasks":
                 _bridge_key_ok(self)
@@ -296,12 +344,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/bridge/answer":
                 _bridge_key_ok(self)
                 user = _bridge_user()
-                res = chat.handle_bridge(user, body.get("text", ""))
+                res = chat.handle_bridge(user, _text(body.get("text"), 2000))
                 s = engine.stats(user["id"])
                 return self._send(200, {**res, "points": s["points"], "streak": s["streak"]})
             if path == "/api/v1/chat":
                 user = _user_from_request(self)
-                return self._send(200, {"reply": chat.handle_chat(user, body.get("text", ""))})
+                return self._send(200, {"reply": chat.handle_chat(user, _text(body.get("text"), 2000))})
             if path in ("/mcp", "/api/v1/mcp"):
                 token = _bearer_token(self)
                 user = auth.user_from_credential(token)
@@ -363,15 +411,15 @@ class Handler(BaseHTTPRequestHandler):
                 user = _user_from_request(self)
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
-                friends = engine.add_friend(body.get("name"), body.get("url"))
-                ops.audit(user, "friends.add", body.get("url") or "")
+                friends = engine.add_friend(_text(body.get("name"), 80, coerce=False), _text(body.get("url"), 300, coerce=False))
+                ops.audit(user, "friends.add", _text(body.get("url"), 300))
                 return self._send(201, {"friends": friends})
             if path == "/api/v1/friends/remove":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
-                friends = engine.remove_friend(body.get("url"))
-                ops.audit(user, "friends.remove", body.get("url") or "")
+                friends = engine.remove_friend(_text(body.get("url"), 300))
+                ops.audit(user, "friends.remove", _text(body.get("url"), 300))
                 return self._send(200, {"friends": friends})
             if path == "/api/v1/admin/backup":
                 user = _user_from_request(self)
@@ -410,9 +458,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(exc.status, {"error": exc.message})
         except ValueError as exc:
             return self._send(400, {"error": str(exc)})
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - never leak internals to clients
             traceback.print_exc()
-            return self._send(500, {"error": f"Serverfehler: {exc}"})
+            return self._send(500, {"error": "Interner Serverfehler"})
 
 
 def serve(port=None):
