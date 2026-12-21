@@ -1,3 +1,3 @@
 """MathQuest – gamified math trainer (federated, API-first, stdlib only)."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

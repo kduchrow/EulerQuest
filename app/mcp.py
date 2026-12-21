@@ -10,7 +10,7 @@ user_id, so no tool can read or write another player's data.
 """
 import json
 
-from . import chat, db, engine
+from . import admin, chat, db, engine
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "mathquest", "version": "0.2.0"}
@@ -71,6 +71,43 @@ TOOLS = [
 ]
 
 
+ADMIN_TOOLS = [
+    {
+        "name": "admin_list_users",
+        "description": "Admin: list all accounts with points, streak, counts and deleted flag.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "admin_delete_user",
+        "description": ("Admin: delete an account. Accounts without receipts are hard-deleted; accounts "
+                        "with receipts are soft-deleted (hidden, cannot log in; ledger stays verifiable). "
+                        "confirm must repeat the username."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string"},
+                "confirm": {"type": "string"},
+            },
+            "required": ["username", "confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "admin_rename_user",
+        "description": "Admin: rename an account (old receipts keep the old username text).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "username": {"type": "string"},
+                "new_username": {"type": "string"},
+            },
+            "required": ["username", "new_username"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
 def _slim_daily(user_id):
     state = engine.daily_state(user_id)
     lessons = []
@@ -97,6 +134,16 @@ def _slim_daily(user_id):
 
 def _call_tool(user, name, arguments):
     arguments = arguments or {}
+    if name.startswith("admin_"):
+        if not admin.is_admin(user):
+            raise ValueError("admin access required (add the username to MATHQUEST_ADMIN_USERS)")
+        if name == "admin_list_users":
+            return {"users": admin.list_users(), "admin_users": sorted(admin.admin_usernames())}
+        if name == "admin_delete_user":
+            return admin.delete_user(arguments.get("username"), arguments.get("confirm"), user)
+        if name == "admin_rename_user":
+            return admin.rename_user(arguments.get("username"), arguments.get("new_username"))
+        raise ValueError(f"unknown tool: {name}")
     if name == "get_daily":
         return _slim_daily(user["id"])
     if name == "submit_answer":
@@ -149,7 +196,8 @@ def handle(user, request):
     if method == "ping":
         return _result(mid, {})
     if method == "tools/list":
-        return _result(mid, {"tools": TOOLS})
+        tools = list(TOOLS) + (ADMIN_TOOLS if admin.is_admin(user) else [])
+        return _result(mid, {"tools": tools})
     if method == "tools/call":
         name = params.get("name")
         if not name:

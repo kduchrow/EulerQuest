@@ -39,7 +39,7 @@ def register(username, password):
 
 def login(username, password):
     username = (username or "").strip().lower()
-    row = db.one("SELECT * FROM users WHERE username=?", (username,))
+    row = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (username,))
     if not row or not check_password(password, row["pw_hash"], row["pw_salt"]):
         raise ValueError("Benutzername oder Passwort falsch")
     return issue_token(row["id"])
@@ -55,7 +55,7 @@ def user_from_token(token):
     if not token:
         return None
     row = db.one(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?",
+        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND u.deleted_at IS NULL",
         (token,),
     )
     return row
@@ -122,7 +122,7 @@ def user_from_api_key(key):
         return None
     row = db.one(
         "SELECT k.id AS key_id, k.last_used_at, u.* FROM api_keys k JOIN users u ON u.id=k.user_id "
-        "WHERE k.key_hash=? AND k.revoked_at IS NULL",
+        "WHERE k.key_hash=? AND k.revoked_at IS NULL AND u.deleted_at IS NULL",
         (_key_hash(key),),
     )
     if not row:

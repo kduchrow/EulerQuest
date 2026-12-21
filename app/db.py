@@ -196,6 +196,9 @@ def _migrate(conn):
         conn.execute("ALTER TABLE tasks ADD COLUMN served_at INTEGER")
     if "elapsed_ms" not in cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN elapsed_ms INTEGER")
+    ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "deleted_at" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN deleted_at INTEGER")
 
 
 def get_meta(key, default=None):

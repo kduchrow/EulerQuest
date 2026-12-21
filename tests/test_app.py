@@ -436,5 +436,72 @@ class McpKeyTests(unittest.TestCase):
         self.assertTrue(any(a["receipt_id"] == receipt["id"] for a in att["attested"]))
 
 
+class AdminTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+
+    def test_delete_hard_and_soft(self):
+        from app import admin
+
+        u = auth.register("adm" + uuid.uuid4().hex[:5], "geheim")
+        row = db.one("SELECT * FROM users WHERE id=?", (u,))
+        res = admin.delete_user(row["username"], row["username"], None)
+        self.assertEqual(res["mode"], "hard")
+        self.assertIsNone(db.one("SELECT * FROM users WHERE id=?", (u,)))
+
+        # a user with receipts can only be soft-deleted (hash chain stays intact)
+        u2 = auth.register("adm2" + uuid.uuid4().hex[:5], "geheim")
+        r2 = db.one("SELECT * FROM users WHERE id=?", (u2,))
+        lesson = engine.daily_state(u2)["lessons"][0]
+        for t in lesson["tasks"]:
+            ans = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], t["seq"]))["answer"]
+            engine.submit_answer(u2, lesson["id"], ans)
+        import time as _t
+        _t.sleep(0.3)
+        res = admin.delete_user(r2["username"], r2["username"], None)
+        self.assertEqual(res["mode"], "soft", res)
+        with self.assertRaises(ValueError):
+            auth.login(r2["username"], "geheim")
+        names = [p["name"] for p in engine.federation_export()["players"]]
+        self.assertNotIn(r2["username"], names)
+        # confirm must match
+        with self.assertRaises(ValueError):
+            admin.delete_user(r2["username"], "nope", None)
+
+    def test_admin_mcp_tools_are_gated(self):
+        uname = "adm" + uuid.uuid4().hex[:5]
+        auth.register(uname, "geheim")
+        user = db.one("SELECT * FROM users WHERE username=?", (uname,))
+        # not an admin yet -> no admin tools, calls are tool errors
+        os.environ["MATHQUEST_ADMIN_USERS"] = "someoneelse"
+        st, tl = mcp.handle(user, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), None
+        names = [t["name"] for t in st["result"]["tools"]]
+        self.assertNotIn("admin_delete_user", names)
+        res = mcp.handle(user, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                "params": {"name": "admin_list_users", "arguments": {}}})
+        self.assertTrue(res["result"]["isError"])
+        # promote via env -> tools appear and work
+        os.environ["MATHQUEST_ADMIN_USERS"] = uname
+        try:
+            st, tl = mcp.handle(user, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"}), None
+            names = [t["name"] for t in st["result"]["tools"]]
+            self.assertIn("admin_delete_user", names)
+            res = mcp.handle(user, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                    "params": {"name": "admin_list_users", "arguments": {}}})
+            payload = json.loads(res["result"]["content"][0]["text"])
+            self.assertIn(uname, [u["username"] for u in payload["users"]])
+            # hard-delete a receipt-less ghost via MCP
+            ghost = "ghost" + uuid.uuid4().hex[:5]
+            auth.register(ghost, "geheim")
+            res = mcp.handle(user, {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                    "params": {"name": "admin_delete_user",
+                                               "arguments": {"username": ghost, "confirm": ghost}}})
+            payload = json.loads(res["result"]["content"][0]["text"])
+            self.assertEqual(payload["mode"], "hard", payload)
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

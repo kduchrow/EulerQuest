@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import auth, chat, db, engine, ledger, matrix_bot, mcp, wolfram, xp
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 
 class ApiError(Exception):

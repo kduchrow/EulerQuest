@@ -208,7 +208,7 @@ and pick “Add Container”. Key fields:
   `https://math.example.com`), `PUID=99`/`PGID=100` (Unraid appdata ownership;
   the entrypoint chowns `/data` then drops privileges), `TZ=Europe/Berlin`,
   optional `WOLFRAM_APP_ID`, `MATHQUEST_BRIDGE_KEY`, `MATHQUEST_BRIDGE_USER`,
-  `MATHQUEST_MATRIX_ENABLED` (default 0)
+  `MATHQUEST_ADMIN_USERS` (MCP admin tools; empty = none), `MATHQUEST_MATRIX_ENABLED` (default 0)
 
 **Updates:** Docker tab → “Check for Updates” (digest comparison against
 `ghcr.io`). For automatic updates use the “Docker Auto-update” plugin or the
@@ -323,6 +323,22 @@ every distinct tip they have seen for a day, so the chain of checkpoints per day
 Limits: credits are reputation only (no token, no money); sybil resistance relies on the per-day
 cap; checkpoint notarisation proves “this head existed at that time at this peer”, not that the
 work behind it was real — a pre-commit of tasks/time to peers would be the next step.
+
+## Admin tools (instance maintenance)
+
+Maintenance actions are exposed as **MCP admin tools** instead of open HTTP endpoints. They only
+appear in `tools/list` and only execute when the authenticated account's username is listed in
+`MATHQUEST_ADMIN_USERS` (comma separated, case-insensitive). With the variable unset, no admin
+tool exists at all — a regular player key cannot even see them.
+
+| Tool | What it does |
+|---|---|
+| `admin_list_users` | all accounts: points, streak, created/last, deleted flag, lessons/receipts/active keys |
+| `admin_delete_user {username, confirm}` | hard-deletes accounts **without receipts** (lesson rows gone too); accounts **with receipts** are soft-deleted: `users.deleted_at` set, sessions and API keys revoked, hidden from leaderboard/export — receipts stay so the hash chain remains verifiable. `confirm` must repeat the username; you cannot delete yourself. |
+| `admin_rename_user {username, new_username}` | renames an account (login uses the new name; existing receipts keep the old username text) |
+
+Example with any MCP client: `tools/call` → `{"name":"admin_delete_user","arguments":{"username":"ghost","confirm":"ghost"}}`.
+Deleted or soft-deleted accounts can no longer log in and their API keys stop working.
 
 ## Known PoC limits
 

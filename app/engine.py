@@ -276,7 +276,8 @@ def stats(user_id):
 def federation_export():
     players = db.query(
         "SELECT id, username, points, streak, best_streak, "
-        "level_warmup + level_equation + level_challenge AS level_sum FROM users ORDER BY points DESC"
+        "level_warmup + level_equation + level_challenge AS level_sum FROM users "
+        "WHERE deleted_at IS NULL ORDER BY points DESC"
     )
     confirmed = ledger.confirmed_points_map()
     return {
