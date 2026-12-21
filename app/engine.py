@@ -92,6 +92,7 @@ def lesson_tasks(lesson_id, reveal_answers=False):
 
 def public_lesson(lesson):
     tasks = lesson_tasks(lesson["id"])
+    user = ensure_user_row(lesson["user_id"])
     return {
         "id": lesson["id"],
         "kind": lesson["kind"],
@@ -99,6 +100,7 @@ def public_lesson(lesson):
         "level": lesson["level"],
         "status": lesson["status"],
         "feedback": lesson["feedback"],
+        "next_level": user[_next_col(lesson["kind"])],
         "points_awarded": lesson["points_awarded"],
         "tasks": tasks,
         "done": sum(1 for t in tasks if t["answered"]),

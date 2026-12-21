@@ -46,6 +46,8 @@
   }
   button:hover { filter: brightness(1.08); }
   button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+  button.ghost.active, button.ghost.active:hover { background: var(--accent-2); border-color: var(--accent-2); color: #0e2318; font-weight: 700; }
+  button.ghost:active { transform: translateY(1px); }
   button.small { padding: 7px 12px; font-size: 13px; }
   .ok { color: var(--accent-2); }
   .bad { color: var(--bad); }
@@ -268,11 +270,13 @@ function render(me, daily) {
       html += `<div class="ok">✅ Erledigt · +${lesson.points_awarded} Punkte</div>`;
       if (lesson.kind !== "challenge") {
         const fb = lesson.feedback;
+        const fbLabel = { easy: 'zu leicht', ok: 'genau richtig', hard: 'zu schwer' }[fb];
         html += `<div class="feedback">
-          <button class="ghost small ${fb === 'easy' ? 'ok' : ''}" onclick="feedback('${lesson.id}','easy')">Zu leicht</button>
-          <button class="ghost small ${fb === 'ok' ? 'ok' : ''}" onclick="feedback('${lesson.id}','ok')">Genau richtig</button>
-          <button class="ghost small ${fb === 'hard' ? 'ok' : ''}" onclick="feedback('${lesson.id}','hard')">Zu schwer</button>
-        </div>`;
+          <button class="ghost small ${fb === 'easy' ? 'active' : ''}" aria-pressed="${fb === 'easy'}" onclick="feedback('${lesson.id}','easy')">Zu leicht</button>
+          <button class="ghost small ${fb === 'ok' ? 'active' : ''}" aria-pressed="${fb === 'ok'}" onclick="feedback('${lesson.id}','ok')">Genau richtig</button>
+          <button class="ghost small ${fb === 'hard' ? 'active' : ''}" aria-pressed="${fb === 'hard'}" onclick="feedback('${lesson.id}','hard')">Zu schwer</button>
+        </div>
+        <div class="muted" style="font-size:13px">${fb ? '✓ Gespeichert: <b>' + fbLabel + '</b> – morgen Level ' + lesson.next_level + ' in dieser Einheit.' : 'Wie war diese Einheit? Tippe – wir passen das Level für morgen an.'}</div>`;
       }
     }
     // answered tasks with explanations
