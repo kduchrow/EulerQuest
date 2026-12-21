@@ -339,6 +339,25 @@ def stats(user_id):
 # ---------------------------------------------------------------- federation
 
 
+def _peer_int(value, default=0):
+    """Coerce untrusted peer numbers defensively (bad JSON types must never raise)."""
+    try:
+        return max(-1_000_000_000, min(1_000_000_000, int(value)))
+    except (TypeError, ValueError):
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            return default
+
+
+def _peer_str(value, default=""):
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        value = str(value)
+    return value[:80]
+
+
 def local_players():
     return db.query(
         "SELECT id, username, points, streak, best_streak, "
@@ -428,17 +447,21 @@ def leaderboard(user_id, scope="global", fetch_peers=True):
         data = fetch_peer_export(peer)
         if not data:
             continue
-        for p in data.get("players", []):
+        node_info = data.get("node") if isinstance(data.get("node"), dict) else {}
+        players = data.get("players") if isinstance(data.get("players"), list) else []
+        for p in players[:2000]:  # a hostile peer must not blow up memory or crash us
+            if not isinstance(p, dict):
+                continue
             rows.append(
                 {
-                    "name": p.get("name", "?"),
-                    "points": int(p.get("points", 0)),
-                    "confirmed_points": int(p.get("confirmed_points", 0)),
-                    "streak": int(p.get("streak", 0)),
-                    "best_streak": int(p.get("best_streak", 0)),
-                    "level_sum": int(p.get("level_sum", 0)),
-                    "server": data.get("node", {}).get("name", peer["name"]),
-                    "server_id": data.get("node", {}).get("id", ""),
+                    "name": _peer_str(p.get("name"), "?"),
+                    "points": _peer_int(p.get("points")),
+                    "confirmed_points": _peer_int(p.get("confirmed_points")),
+                    "streak": _peer_int(p.get("streak")),
+                    "best_streak": _peer_int(p.get("best_streak")),
+                    "level_sum": _peer_int(p.get("level_sum")),
+                    "server": _peer_str(node_info.get("name"), peer["name"]),
+                    "server_id": _peer_str(node_info.get("id"), ""),
                 }
             )
     rows.sort(key=lambda r: (-r["points"], -r["streak"]))
@@ -493,9 +516,12 @@ def _peer_get(peer):
     import urllib.request
 
     req = urllib.request.Request(peer["url"] + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
-    with urllib.request.urlopen(req, timeout=4) as resp:
+    with urllib.request.urlopen(req, timeout=2.5) as resp:
         raw = resp.read(512 * 1024)
-    return json.loads(raw.decode("utf-8"))
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("peer export is not an object")
+    return data
 
 
 def fetch_peer_export(peer, cache_seconds=60):
@@ -506,6 +532,8 @@ def fetch_peer_export(peer, cache_seconds=60):
         try:
             data = json.loads(cached)
             if data.get("_cached_at", 0) + cache_seconds > db.now():
+                if data.get("_error"):
+                    return None  # negative cache: don't hit a dead peer on every request
                 return data.get("export")
         except ValueError:
             pass
@@ -513,6 +541,7 @@ def fetch_peer_export(peer, cache_seconds=60):
         data = _peer_get(peer)
     except Exception as exc:  # noqa: BLE001 - PoC: report error, keep playing
         db.execute("UPDATE peers SET last_error=? WHERE url=?", (str(exc)[:200], peer["url"]))
+        db.set_meta(key, json.dumps({"_error": True, "_cached_at": db.now()}))
         return None
     db.execute(
         "UPDATE peers SET last_seen=?, last_error=NULL, node_id=? WHERE url=?",
