@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MathQuest · 3 Einheiten am Tag</title>
+<style>
+  :root {
+    --bg: #0f0d1a; --panel: #191531; --panel-2: #211b3d; --line: #2e2650;
+    --text: #ece9ff; --muted: #a49fca; --accent: #8b6cff; --accent-2: #58d68d;
+    --warn: #ffc857; --bad: #ff6b81;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: radial-gradient(1200px 600px at 50% -10%, #241d4a 0%, var(--bg) 60%);
+    color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 18px 60px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  header h1 { font-size: 22px; margin: 0; letter-spacing: .3px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .owl { width: 62px; height: 62px; animation: bob 3.2s ease-in-out infinite; }
+  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; }
+  .stat { flex: 1 1 120px; background: var(--panel-2); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 22px; }
+  .stat span { color: var(--muted); font-size: 12px; letter-spacing: .4px; text-transform: uppercase; }
+  .lesson { display: flex; flex-direction: column; gap: 10px; }
+  .lesson-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .lesson-title { font-weight: 650; font-size: 17px; }
+  .pill { background: var(--panel-2); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
+  .prompt { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 19px; background: var(--panel-2);
+            padding: 12px 14px; border-radius: 10px; white-space: pre-wrap; }
+  input[type=text], input[type=password] {
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 10px; padding: 10px 12px; font-size: 16px; width: 220px;
+  }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+  button.small { padding: 7px 12px; font-size: 13px; }
+  .ok { color: var(--accent-2); }
+  .bad { color: var(--bad); }
+  .muted { color: var(--muted); }
+  .feedback { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .bubble { background: var(--panel-2); border-radius: 14px; padding: 14px 16px; margin-bottom: 16px;
+            border-left: 3px solid var(--accent); }
+  .dots { display: flex; gap: 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+  .dot.done { background: var(--accent-2); }
+  .dot.miss { background: var(--bad); }
+  .exp { white-space: pre-wrap; background: #14112a; border-radius: 10px; padding: 12px; color: #cfc9f5; font-size: 14px; }
+  table.lb { width: 100%; border-collapse: collapse; }
+  table.lb td { padding: 7px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  table.lb tr.me td { color: var(--accent-2); font-weight: 600; }
+  .hidden { display: none !important; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  footer { color: var(--muted); font-size: 12px; margin-top: 30px; text-align: center; }
+  code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="owl" viewBox="0 0 120 120" aria-label="Euler">
+      <path d="M28 34 L36 12 L48 28 Z" fill="#6a4ae0"/>
+      <path d="M92 34 L84 12 L72 28 Z" fill="#6a4ae0"/>
+      <circle cx="60" cy="48" r="36" fill="#8b6cff"/>
+      <ellipse cx="60" cy="84" rx="34" ry="32" fill="#7c5cff"/>
+      <ellipse cx="60" cy="88" rx="21" ry="19" fill="#2a2154"/>
+      <text x="60" y="95" text-anchor="middle" font-size="20" fill="#cfc9f5" font-family="serif">∑</text>
+      <circle cx="46" cy="46" r="13" fill="#fff"/>
+      <circle cx="74" cy="46" r="13" fill="#fff"/>
+      <circle id="pupilL" cx="48" cy="47" r="6" fill="#1d1638"/>
+      <circle id="pupilR" cx="72" cy="47" r="6" fill="#1d1638"/>
+      <path d="M52 68 L60 60 L68 68 Z" fill="#ffc857"/>
+    </svg>
+    <div>
+      <h1>MathQuest</h1>
+      <div class="sub" id="nodesub">3 Einheiten am Tag · Punkte · Streak · Highscore</div>
+    </div>
+  </header>
+
+  <!-- LOGIN -->
+  <div class="card" id="loginCard">
+    <div class="lesson-title">Willkommen. Euler wartet.</div>
+    <p class="muted">Ein Account hier auf diesem Server. Deine Punkte bleiben bei dir – Freunde kannst du später hinzufügen.</p>
+    <div class="row" style="align-items:center">
+      <input id="username" type="text" placeholder="Benutzername" autocomplete="username">
+      <input id="password" type="password" placeholder="Passwort" autocomplete="current-password">
+      <button onclick="doAuth(false)">Einloggen</button>
+      <button class="ghost" onclick="doAuth(true)">Registrieren</button>
+    </div>
+    <div id="loginMsg" class="bad" style="margin-top:10px"></div>
+  </div>
+
+  <!-- APP -->
+  <div id="app" class="hidden">
+    <div class="row" style="margin-bottom:16px">
+      <div class="stat"><span>Punkte</span><b id="sPoints">0</b></div>
+      <div class="stat"><span>Streak</span><b id="sStreak">0 🔥</b></div>
+      <div class="stat"><span>Quote</span><b id="sAccuracy">–</b></div>
+      <div class="stat"><span>Level</span><b id="sLevels">–</b></div>
+    </div>
+
+    <div class="bubble" id="eulerBubble">Euler: „Bereit für heute?“</div>
+
+    <div id="lessons"></div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="lesson-title">🏆 Highscore</div>
+        <p class="muted" style="font-size:13px">Dein Server plus Freundeserver.</p>
+        <table class="lb" id="lbTable"></table>
+      </div>
+      <div class="card">
+        <div class="lesson-title">Freundeserver</div>
+        <p class="muted" style="font-size:13px">Jeder kann seinen eigenen MathQuest-Server betreiben. URL eintragen, fertig.</p>
+        <div class="row" style="align-items:center">
+          <input id="friendName" type="text" placeholder="Name (z. B. Daniels Server)">
+          <input id="friendUrl" type="text" placeholder="https://math.example.de">
+          <button class="small" onclick="addFriend()">Hinzufügen</button>
+        </div>
+        <div id="friendMsg" class="muted" style="margin-top:8px"></div>
+        <div id="friendsList" style="margin-top:10px"></div>
+        <button class="ghost small" onclick="refreshAll()">Aktualisieren</button>
+        <button class="ghost small" onclick="logout()">Logout</button>
+      </div>
+    </div>
+  </div>
+  <footer>MathQuest PoC · API: <code>/api/v1/…</code> · Föderation: <code>/api/v1/federation/export</code></footer>
+</div>
+
+<script>
+const API = location.origin + "/api/v1";
+let TOKEN = localStorage.getItem("mq_token") || "";
+let STATE = null;
+
+function $(id) { return document.getElementById(id); }
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (TOKEN) headers["Authorization"] = "Bearer " + TOKEN;
+  const res = await fetch(API + path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+async function doAuth(register) {
+  const username = $("username").value.trim();
+  const password = $("password").value;
+  try {
+    const ep = register ? "/register" : "/login";
+    const data = await api(ep, { method: "POST", body: JSON.stringify({ username, password }) });
+    TOKEN = data.token;
+    localStorage.setItem("mq_token", TOKEN);
+    $("loginMsg").textContent = "";
+    await refreshAll();
+  } catch (e) {
+    $("loginMsg").textContent = e.message;
+  }
+}
+
+function logout() {
+  TOKEN = "";
+  localStorage.removeItem("mq_token");
+  $("app").classList.add("hidden");
+  $("loginCard").classList.remove("hidden");
+}
+
+function mood(text) {
+  $("eulerBubble").textContent = text;
+}
+
+async function refreshAll() {
+  try {
+    const me = await api("/me");
+    const daily = await api("/daily");
+    STATE = { me, daily };
+    $("loginCard").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    render(me, daily);
+    loadFriends();
+    loadLeaderboard();
+  } catch (e) {
+    if (String(e.message).includes("eingeloggt")) { logout(); }
+    else { mood("Euler: „Hm, da ist was schiefgelaufen: " + e.message + "“"); }
+  }
+}
+
+function render(me, daily) {
+  $("sPoints").textContent = me.points;
+  $("sStreak").textContent = me.streak + " 🔥";
+  $("sAccuracy").textContent = me.accuracy == null ? "–" : me.accuracy + " %";
+  $("sLevels").textContent = me.levels.warmup + "/" + me.levels.equation + "/" + me.levels.challenge;
+
+  const icons = { warmup: "🧠", equation: "✏️", challenge: "🔥" };
+  const hints = {
+    warmup: "Kopfrechnen – 5 Aufgaben",
+    equation: "Gleichung nach x auflösen – 3 Aufgaben",
+    challenge: "Über deinem Level. Scheitern ist erlaubt, Erklärung kommt danach.",
+  };
+  const box = $("lessons");
+  box.innerHTML = "";
+  daily.lessons.forEach((lesson) => {
+    const el = document.createElement("div");
+    el.className = "card lesson";
+    const dots = lesson.tasks.map((t) => {
+      const cls = !t.answered ? "" : (t.correct ? "done" : "miss");
+      return `<div class="dot ${cls}"></div>`;
+    }).join("");
+    let html = `
+      <div class="lesson-head">
+        <div class="lesson-title">${icons[lesson.kind]} ${lesson.label} <span class="pill">Level ${lesson.level}</span></div>
+        <div class="dots">${dots}</div>
+      </div>
+      <div class="muted" style="font-size:13px">${hints[lesson.kind]}</div>`;
+    if (lesson.status === "done") {
+      html += `<div class="ok">✅ Erledigt · +${lesson.points_awarded} Punkte</div>`;
+      if (lesson.kind !== "challenge") {
+        const fb = lesson.feedback;
+        html += `<div class="feedback">
+          <button class="ghost small ${fb === 'easy' ? 'ok' : ''}" onclick="feedback('${lesson.id}','easy')">Zu leicht</button>
+          <button class="ghost small ${fb === 'ok' ? 'ok' : ''}" onclick="feedback('${lesson.id}','ok')">Genau richtig</button>
+          <button class="ghost small ${fb === 'hard' ? 'ok' : ''}" onclick="feedback('${lesson.id}','hard')">Zu schwer</button>
+        </div>`;
+      }
+    }
+    // answered tasks with explanations
+    lesson.tasks.filter(t => t.answered).forEach((t) => {
+      html += `<div class="muted" style="font-size:13px">Aufgabe ${t.seq}: ${escapeHtml(t.prompt)}</div>
+               <div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'} – deine Antwort: ${escapeHtml(t.user_answer || '')}${t.answer ? ' (richtig: ' + escapeHtml(t.answer) + ')' : ''}</div>`;
+      if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
+    });
+    const open = lesson.tasks.find(t => !t.answered);
+    if (open) {
+      html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
+        <div class="row" style="align-items:center">
+          <input id="ans-${lesson.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${lesson.id}')">
+          <button onclick="submit('${lesson.id}')">Abgeben</button>
+          <span class="muted" style="font-size:13px">Aufgabe ${open.seq}/${lesson.tasks.length}</span>
+        </div>`;
+    }
+    el.innerHTML = html;
+    box.appendChild(el);
+  });
+
+  if (daily.day_complete) mood("Euler: „Tag geschafft – Streak " + daily.streak + " 🔥. Sehr schön.“");
+  else if (daily.lessons.every(l => l.status === "done")) mood("Euler: „Alles erledigt für heute. Ich bin beeindruckt.“");
+  else mood("Euler: „Heute warten 3 Einheiten. Fang mit dem Aufwärmen an.“");
+}
+
+function escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+async function submit(lessonId) {
+  const input = $("ans-" + lessonId);
+  const answer = input ? input.value.trim() : "";
+  if (!answer) return;
+  try {
+    const res = await api("/answer", { method: "POST", body: JSON.stringify({ lesson_id: lessonId, answer }) });
+    let msg;
+    if (res.done) {
+      msg = "Euler: „Einheit fertig. " + (res.correct ? "Richtig! +" + res.points + " Punkte." : "") + "“";
+    } else if (res.correct) {
+      msg = "Euler: „Richtig! +" + res.points + " Punkte. Weiter so.“";
+    } else {
+      msg = "Euler: „Nicht ganz. Richtig wäre: " + res.expected + ". Schau dir den Rechenweg an.“";
+    }
+    await refreshAll();
+    mood(msg);
+  } catch (e) {
+    mood("Euler: „" + e.message + "“");
+  }
+}
+
+async function feedback(lessonId, fb) {
+  try {
+    const res = await api("/feedback", { method: "POST", body: JSON.stringify({ lesson_id: lessonId, feedback: fb }) });
+    const msg = "Euler: „Notiert – morgen Level " + res.next_level + " in dieser Einheit.“";
+    await refreshAll();
+    mood(msg);
+  } catch (e) {
+    mood("Euler: „" + e.message + "“");
+  }
+}
+
+async function loadLeaderboard() {
+  try {
+    const data = await api("/leaderboard");
+    const rows = data.leaderboard.map((r, i) =>
+      `<tr class="${r.name === STATE.me.username ? 'me' : ''}"><td>${i + 1}.</td><td>${escapeHtml(r.name)} <span class="muted">(${escapeHtml(r.server)})</span></td><td style="text-align:right">${r.points} P 🔥${r.streak}</td></tr>`
+    ).join("");
+    $("lbTable").innerHTML = rows || `<tr><td class="muted">Noch keine Spieler</td></tr>`;
+  } catch (e) { /* ignore */ }
+}
+
+async function loadFriends() {
+  try {
+    const data = await api("/friends");
+    $("friendsList").innerHTML = (data.friends || []).map(f =>
+      `<div class="muted" style="font-size:13px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')}</div>`
+    ).join("");
+  } catch (e) { /* ignore */ }
+}
+
+async function addFriend() {
+  try {
+    const name = $("friendName").value.trim();
+    const url = $("friendUrl").value.trim();
+    await api("/friends", { method: "POST", body: JSON.stringify({ name, url }) });
+    $("friendName").value = ""; $("friendUrl").value = "";
+    $("friendMsg").textContent = "Hinzugefügt.";
+    loadFriends();
+    loadLeaderboard();
+  } catch (e) {
+    $("friendMsg").textContent = e.message;
+  }
+}
+
+api("/node").then((n) => {
+  $("nodesub").textContent = "Server: " + n.name + " · 3 Einheiten am Tag · Punkte · Streak · Highscore";
+}).catch(() => {});
+
+if (TOKEN) refreshAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,359 @@
+"""Game logic: daily sets, points, streak, adaptive level, leaderboard."""
+import datetime
+import json
+import os
+import secrets
+import threading
+from zoneinfo import ZoneInfo
+
+from . import db, generators
+
+TZ = ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))
+
+LESSON_KINDS = ("warmup", "equation", "challenge")
+POINTS = {
+    "warmup": {"per_task": 2, "max": 10},
+    "equation": {"per_task": 8, "max": 24},
+    "challenge": {"attempt": 15, "correct": 40},
+}
+LESSON_LABEL = {"warmup": "Aufwärmen", "equation": "Gleichung", "challenge": "Herausforderung"}
+_lock = threading.RLock()
+
+
+def today():
+    return datetime.datetime.now(TZ).strftime("%Y-%m-%d")
+
+
+def _level_col(kind):
+    return {"warmup": "level_warmup", "equation": "level_equation", "challenge": "level_challenge"}[kind]
+
+
+def _next_col(kind):
+    return {"warmup": "next_warmup", "equation": "next_equation", "challenge": "next_challenge"}[kind]
+
+
+def ensure_user_row(user_id):
+    row = db.one("SELECT * FROM users WHERE id=?", (user_id,))
+    if not row:
+        raise ValueError("User nicht gefunden")
+    return row
+
+
+def ensure_day(user_id, day=None):
+    """Create today's 3 lessons for a user if missing. Returns lesson list."""
+    day = day or today()
+    with _lock:
+        user = ensure_user_row(user_id)
+        existing = db.query("SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY CASE kind WHEN 'warmup' THEN 1 WHEN 'equation' THEN 2 ELSE 3 END", (user_id, day))
+        if existing:
+            return existing
+        if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
+            db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
+        lessons = []
+        for kind in LESSON_KINDS:
+            lvl = user[_next_col(kind)]
+            db.execute(
+                "UPDATE users SET %s=? WHERE id=?" % _next_col(kind),
+                (lvl, user_id),
+            )
+            lesson_id = f"l_{secrets.token_hex(6)}"
+            db.execute(
+                "INSERT INTO lessons(id, user_id, day, kind, level, created_at) VALUES(?,?,?,?,?,?)",
+                (lesson_id, user_id, day, kind, lvl, db.now()),
+            )
+            seed = int.from_bytes(secrets.token_bytes(8), "big")
+            tasks = generators.generate_lesson(kind, lvl, seed)
+            for i, t in enumerate(tasks, start=1):
+                db.execute(
+                    "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation) VALUES(?,?,?,?,?,?,?)",
+                    (lesson_id, i, t["prompt"], t["answer"], t["kind"], json.dumps(t.get("meta") or {}), t.get("explanation") or ""),
+                )
+            lessons.append(db.one("SELECT * FROM lessons WHERE id=?", (lesson_id,)))
+        return lessons
+
+
+def lesson_tasks(lesson_id, reveal_answers=False):
+    rows = db.query("SELECT * FROM tasks WHERE lesson_id=? ORDER BY seq", (lesson_id,))
+    out = []
+    for r in rows:
+        item = {
+            "seq": r["seq"],
+            "prompt": r["prompt"],
+            "answered": r["correct"] is not None,
+            "correct": bool(r["correct"]) if r["correct"] is not None else None,
+            "user_answer": r["user_answer"],
+        }
+        if r["correct"] is not None or reveal_answers:
+            item["explanation"] = r["explanation"]
+            item["answer"] = r["answer"] if (r["correct"] is not None and not r["correct"]) else None
+        out.append(item)
+    return out
+
+
+def public_lesson(lesson):
+    tasks = lesson_tasks(lesson["id"])
+    return {
+        "id": lesson["id"],
+        "kind": lesson["kind"],
+        "label": LESSON_LABEL[lesson["kind"]],
+        "level": lesson["level"],
+        "status": lesson["status"],
+        "feedback": lesson["feedback"],
+        "points_awarded": lesson["points_awarded"],
+        "tasks": tasks,
+        "done": sum(1 for t in tasks if t["answered"]),
+        "total": len(tasks),
+    }
+
+
+def daily_state(user_id, day=None):
+    day = day or today()
+    lessons = ensure_day(user_id, day)
+    user = ensure_user_row(user_id)
+    return {
+        "day": day,
+        "points": user["points"],
+        "streak": user["streak"],
+        "best_streak": user["best_streak"],
+        "lessons": [public_lesson(l) for l in lessons],
+        "day_complete": bool(db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user_id, day))["completed"]),
+    }
+
+
+def next_open_task(lesson_id):
+    row = db.one(
+        "SELECT * FROM tasks WHERE lesson_id=? AND correct IS NULL ORDER BY seq LIMIT 1",
+        (lesson_id,),
+    )
+    return row
+
+
+def submit_answer(user_id, lesson_id, answer, seq=None):
+    """Answer the next open task of a lesson (or the given seq)."""
+    with _lock:
+        lesson = db.one("SELECT * FROM lessons WHERE id=? AND user_id=?", (lesson_id, user_id))
+        if not lesson:
+            raise ValueError("Lektion nicht gefunden")
+        if seq is None:
+            task = next_open_task(lesson_id)
+        else:
+            task = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=?", (lesson_id, seq))
+        if not task:
+            return {"done": True, "message": "Alle Aufgaben erledigt.", "points": 0}
+        if task["correct"] is not None:
+            raise ValueError("Aufgabe wurde schon beantwortet")
+
+        task_meta = dict(task)
+        try:
+            task_meta["meta"] = json.loads(task["meta"] or "{}")
+        except ValueError:
+            task_meta["meta"] = {}
+        ok, normalized = generators.check_answer(task_meta, answer)
+        points = 0
+        if lesson["kind"] == "warmup":
+            points = POINTS["warmup"]["per_task"] if ok else 0
+        elif lesson["kind"] == "equation":
+            points = POINTS["equation"]["per_task"] if ok else 0
+        else:
+            points = POINTS["challenge"]["correct"] if ok else POINTS["challenge"]["attempt"]
+
+        db.execute(
+            "UPDATE tasks SET user_answer=?, correct=?, answered_at=?, points=? WHERE id=?",
+            (str(answer).strip()[:200], 1 if ok else 0, db.now(), points, task["id"]),
+        )
+        db.execute("UPDATE lessons SET points_awarded=points_awarded+? WHERE id=?", (points, lesson_id))
+        db.execute("UPDATE users SET points=points+? WHERE id=?", (points, user_id))
+
+        remaining = next_open_task(lesson_id)
+        if remaining is None:
+            db.execute("UPDATE lessons SET status='done' WHERE id=?", (lesson_id,))
+            _maybe_complete_day(user_id, lesson["day"])
+
+        result = {
+            "correct": ok,
+            "normalized": normalized,
+            "points": points,
+            "explanation": task["explanation"],
+            "expected": task["answer"] if not ok else None,
+            "lesson_done": remaining is None,
+            "remaining": None if remaining is None else remaining["seq"],
+        }
+        return result
+
+
+def _maybe_complete_day(user_id, day):
+    """Streak counts when warmup + equation of the day are done."""
+    rows = db.query("SELECT kind, status FROM lessons WHERE user_id=? AND day=?", (user_id, day))
+    done_kinds = {r["kind"] for r in rows if r["status"] == "done"}
+    if not {"warmup", "equation"}.issubset(done_kinds):
+        return
+    day_row = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user_id, day))
+    if day_row and day_row["completed"]:
+        return
+    user = ensure_user_row(user_id)
+    yesterday = (datetime.datetime.strptime(day, "%Y-%m-%d") - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    streak = user["streak"] + 1 if user["last_streak_day"] == yesterday else 1
+    best = max(streak, user["best_streak"])
+    db.execute(
+        "UPDATE users SET streak=?, best_streak=?, last_streak_day=? WHERE id=?",
+        (streak, best, day, user_id),
+    )
+    db.execute("UPDATE days SET completed=1 WHERE user_id=? AND day=?", (user_id, day))
+
+
+def set_feedback(user_id, lesson_id, feedback):
+    """feedback: easy | hard | ok. Adjusts tomorrow's level."""
+    if feedback not in ("easy", "hard", "ok"):
+        raise ValueError("feedback muss easy, hard oder ok sein")
+    with _lock:
+        lesson = db.one("SELECT * FROM lessons WHERE id=? AND user_id=?", (lesson_id, user_id))
+        if not lesson:
+            raise ValueError("Lektion nicht gefunden")
+        db.execute("UPDATE lessons SET feedback=? WHERE id=?", (feedback, lesson_id))
+        user = ensure_user_row(user_id)
+        cur_level = user[_next_col(lesson["kind"])]
+        if feedback == "easy":
+            new_level = min(5, cur_level + 1)
+        elif feedback == "hard":
+            new_level = max(1, cur_level - 1)
+        else:
+            new_level = cur_level
+        db.execute("UPDATE users SET %s=? WHERE id=?" % _next_col(lesson["kind"]), (new_level, user_id))
+        return {"kind": lesson["kind"], "next_level": new_level}
+
+
+def reset_feedback_after_day(user_id, day):
+    """Called at day rollover: next_level becomes the active level."""
+    pass  # level is copied on lesson creation (ensure_day)
+
+
+def stats(user_id):
+    user = ensure_user_row(user_id)
+    total_answered = db.one(
+        "SELECT COUNT(*) c FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct IS NOT NULL",
+        (user_id,),
+    )["c"]
+    correct = db.one(
+        "SELECT COUNT(*) c FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct=1",
+        (user_id,),
+    )["c"]
+    return {
+        "username": user["username"],
+        "points": user["points"],
+        "streak": user["streak"],
+        "best_streak": user["best_streak"],
+        "answered": total_answered,
+        "correct": correct,
+        "accuracy": round(100 * correct / total_answered, 1) if total_answered else None,
+        "levels": {
+            "warmup": user["level_warmup"],
+            "equation": user["level_equation"],
+            "challenge": user["level_challenge"],
+        },
+        "next_levels": {
+            "warmup": user["next_warmup"],
+            "equation": user["next_equation"],
+            "challenge": user["next_challenge"],
+        },
+    }
+
+
+# ---------------------------------------------------------------- federation
+
+
+def federation_export():
+    players = db.query(
+        "SELECT username, points, streak, best_streak, "
+        "level_warmup + level_equation + level_challenge AS level_sum FROM users ORDER BY points DESC"
+    )
+    return {
+        "node": {
+            "id": db.get_meta("node_id"),
+            "name": db.get_meta("node_name") or "lokal",
+            "url": db.get_meta("node_url") or "",
+        },
+        "updated_at": db.now(),
+        "players": [
+            {
+                "name": p["username"],
+                "points": p["points"],
+                "streak": p["streak"],
+                "best_streak": p["best_streak"],
+                "level_sum": p["level_sum"],
+            }
+            for p in players
+        ],
+    }
+
+
+def add_friend(name, url):
+    url = (url or "").strip().rstrip("/")
+    if not url.startswith("http://") and not url.startswith("https://"):
+        raise ValueError("URL muss mit http:// oder https:// beginnen")
+    if db.one("SELECT id FROM peers WHERE url=?", (url,)):
+        raise ValueError("Server ist schon in der Freundesliste")
+    db.execute("INSERT INTO peers(name, url, added_at) VALUES(?,?,?)", (name or url, url, db.now()))
+    return db.query("SELECT name, url, last_seen, last_error FROM peers")
+
+
+def list_friends():
+    return db.query("SELECT name, url, last_seen, last_error, node_id FROM peers ORDER BY name")
+
+
+def leaderboard(user_id, fetch_peers=True):
+    local = federation_export()
+    rows = []
+    node = local["node"]
+    for p in local["players"]:
+        rows.append({**p, "server": node["name"], "server_id": node["id"], "self": True})
+    for peer in list_friends() if fetch_peers else []:
+        data = fetch_peer_export(peer)
+        if not data:
+            continue
+        for p in data.get("players", []):
+            rows.append(
+                {
+                    "name": p.get("name", "?"),
+                    "points": int(p.get("points", 0)),
+                    "streak": int(p.get("streak", 0)),
+                    "best_streak": int(p.get("best_streak", 0)),
+                    "level_sum": int(p.get("level_sum", 0)),
+                    "server": data.get("node", {}).get("name", peer["name"]),
+                    "server_id": data.get("node", {}).get("id", ""),
+                }
+            )
+    rows.sort(key=lambda r: (-r["points"], -r["streak"]))
+    return rows
+
+
+def _peer_get(peer):
+    import urllib.request
+
+    req = urllib.request.Request(peer["url"] + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
+    with urllib.request.urlopen(req, timeout=4) as resp:
+        raw = resp.read(512 * 1024)
+    return json.loads(raw.decode("utf-8"))
+
+
+def fetch_peer_export(peer, cache_seconds=60):
+    """Fetch + cache a peer's export in the local meta table."""
+    key = "peer_cache:" + peer["url"]
+    cached = db.get_meta(key)
+    if cached:
+        try:
+            data = json.loads(cached)
+            if data.get("_cached_at", 0) + cache_seconds > db.now():
+                return data.get("export")
+        except ValueError:
+            pass
+    try:
+        data = _peer_get(peer)
+    except Exception as exc:  # noqa: BLE001 - PoC: report error, keep playing
+        db.execute("UPDATE peers SET last_error=? WHERE url=?", (str(exc)[:200], peer["url"]))
+        return None
+    db.execute(
+        "UPDATE peers SET last_seen=?, last_error=NULL, node_id=? WHERE url=?",
+        (db.now(), data.get("node", {}).get("id"), peer["url"]),
+    )
+    db.set_meta(key, json.dumps({"export": data, "_cached_at": db.now()}))
+    return data

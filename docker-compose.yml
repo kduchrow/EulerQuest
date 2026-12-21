@@ -1,0 +1,20 @@
+services:
+  mathquest:
+    build: .
+    container_name: mathquest
+    restart: unless-stopped
+    ports:
+      - "8488:8488"
+    volumes:
+      - ./data:/data
+    environment:
+      MATHQUEST_NODE_NAME: "Kevins Server"
+      MATHQUEST_NODE_URL: "https://math.awaysome.de"
+      # optional: Wolfram|Alpha Short Answers
+      # WOLFRAM_APP_ID: ""
+      # optional: Matrix bot (DM delivery + answering in chat)
+      # MATHQUEST_MATRIX_URL: "https://matrix.awaysome.de"
+      # MATHQUEST_MATRIX_USER: "@euler:matrix.awaysome.de"
+      # MATHQUEST_MATRIX_TOKEN: ""
+      # optional: POST /api/v1/admin/announce guard
+      # MATHQUEST_ADMIN_KEY: ""

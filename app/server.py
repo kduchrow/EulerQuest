@@ -1,0 +1,178 @@
+"""HTTP server + JSON API + static web UI (stdlib only)."""
+import json
+import mimetypes
+import os
+import re
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import auth, chat, db, engine, matrix_bot, wolfram
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+SERVER_VERSION = "0.1.0"
+
+
+class ApiError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _user_from_request(handler):
+    hdr = handler.headers.get("Authorization", "")
+    token = hdr[7:].strip() if hdr.lower().startswith("bearer ") else urllib.parse.parse_qs(
+        urllib.parse.urlparse(handler.path).query
+    ).get("token", [None])[0]
+    user = auth.user_from_token(token or "")
+    if not user:
+        raise ApiError("Nicht eingeloggt", 401)
+    return user
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "MathQuest/" + SERVER_VERSION
+
+    # ---------------------------------------------------------------- helpers
+    def log_message(self, fmt, *args):  # noqa: A003
+        print("[http]", self.address_string(), fmt % args)
+
+    def _send(self, status, body, content_type="application/json; charset=utf-8", extra_headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 200_000:
+            raise ApiError("Payload zu groß", 413)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+        except ValueError:
+            raise ApiError("Ungültiges JSON")
+        if not isinstance(data, dict):
+            raise ApiError("JSON-Objekt erwartet")
+        return data
+
+    def _static(self, rel_path):
+        rel_path = rel_path.lstrip("/") or "index.html"
+        full = os.path.realpath(os.path.join(STATIC_DIR, rel_path))
+        if not full.startswith(os.path.realpath(STATIC_DIR)) or not os.path.isfile(full):
+            return self._send(404, {"error": "Datei nicht gefunden"})
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        with open(full, "rb") as fh:
+            data = fh.read()
+        self._send(200, data, ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
+
+    # ---------------------------------------------------------------- verbs
+    def do_OPTIONS(self):  # noqa: N802
+        self._send(204, b"", "text/plain")
+
+    def do_GET(self):  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        try:
+            if path in ("/", "/index.html"):
+                return self._static("index.html")
+            if path.startswith("/static/"):
+                return self._static(path[len("/static/"):])
+            if path == "/api/v1/health":
+                return self._send(200, {"ok": True, "version": SERVER_VERSION})
+            if path == "/api/v1/node":
+                return self._send(200, {
+                    "id": db.get_meta("node_id"),
+                    "name": db.get_meta("node_name"),
+                    "url": db.get_meta("node_url") or "",
+                    "version": SERVER_VERSION,
+                    "wolfram": wolfram.enabled(),
+                    "matrix": matrix_bot.enabled(),
+                })
+            if path == "/api/v1/federation/export":
+                return self._send(200, engine.federation_export())
+            if path == "/api/v1/me":
+                user = _user_from_request(self)
+                return self._send(200, {"user": {"id": user["id"], "username": user["username"], "matrix_user": user["matrix_user"]}, **engine.stats(user["id"])})
+            if path == "/api/v1/daily":
+                user = _user_from_request(self)
+                return self._send(200, engine.daily_state(user["id"]))
+            if path == "/api/v1/leaderboard":
+                user = _user_from_request(self)
+                return self._send(200, {"leaderboard": engine.leaderboard(user["id"]), "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")}})
+            if path == "/api/v1/friends":
+                _user_from_request(self)
+                return self._send(200, {"friends": engine.list_friends()})
+            raise ApiError("Endpunkt nicht gefunden", 404)
+        except ApiError as exc:
+            return self._send(exc.status, {"error": exc.message})
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return self._send(500, {"error": f"Serverfehler: {exc}"})
+
+    def do_POST(self):  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._json_body()
+            if path == "/api/v1/register":
+                uid = auth.register(body.get("username"), body.get("password"))
+                return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
+            if path == "/api/v1/login":
+                return self._send(200, {"token": auth.login(body.get("username"), body.get("password"))})
+            if path == "/api/v1/answer":
+                user = _user_from_request(self)
+                lesson_id = body.get("lesson_id")
+                if not lesson_id:
+                    raise ApiError("lesson_id fehlt")
+                res = engine.submit_answer(user["id"], lesson_id, body.get("answer"), body.get("seq"))
+                return self._send(200, res)
+            if path == "/api/v1/feedback":
+                user = _user_from_request(self)
+                res = engine.set_feedback(user["id"], body.get("lesson_id"), body.get("feedback"))
+                return self._send(200, res)
+            if path == "/api/v1/chat":
+                user = _user_from_request(self)
+                return self._send(200, {"reply": chat.handle_chat(user, body.get("text", ""))})
+            if path == "/api/v1/friends":
+                _user_from_request(self)
+                friends = engine.add_friend(body.get("name"), body.get("url"))
+                return self._send(201, {"friends": friends})
+            if path == "/api/v1/admin/announce":
+                key = self.headers.get("X-Admin-Key", "")
+                expected = os.environ.get("MATHQUEST_ADMIN_KEY", "")
+                if not expected or key != expected:
+                    raise ApiError("Admin-Key fehlt oder falsch", 403)
+                sent = 0
+                for user in db.query("SELECT * FROM users WHERE matrix_room IS NOT NULL"):
+                    try:
+                        if matrix_bot.announce_to_user(user, chat.daily_message(user)):
+                            sent += 1
+                    except Exception as exc:  # noqa: BLE001
+                        print("[announce] error:", exc)
+                return self._send(200, {"announced": sent})
+            raise ApiError("Endpunkt nicht gefunden", 404)
+        except ApiError as exc:
+            return self._send(exc.status, {"error": exc.message})
+        except ValueError as exc:
+            return self._send(400, {"error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return self._send(500, {"error": f"Serverfehler: {exc}"})
+
+
+def serve(port=None):
+    port = int(port or os.environ.get("MATHQUEST_PORT", "8488"))
+    db.init_db()
+    httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    print(f"MathQuest {SERVER_VERSION} läuft auf http://0.0.0.0:{port}")
+    httpd.serve_forever()

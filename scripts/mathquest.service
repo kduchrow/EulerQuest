@@ -1,0 +1,15 @@
+[Unit]
+Description=MathQuest (Mathe-Trainer, 3 Einheiten/Tag)
+After=network.target
+
+[Service]
+Type=simple
+User=hermes
+WorkingDirectory=/opt/data/mathquest
+EnvironmentFile=/opt/data/mathquest/.env
+ExecStart=/usr/bin/python3 /opt/data/mathquest/run.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
