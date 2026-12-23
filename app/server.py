@@ -104,10 +104,15 @@ def _bridge_user():
 
 
 def _bearer_token(handler):
+    """Credentials come from the Authorization header only.
+
+    A ?token= query fallback used to exist; it leaks session tokens into access
+    logs, proxy logs, browser history and Referer headers, so it is gone.
+    """
     hdr = handler.headers.get("Authorization", "")
     if hdr.lower().startswith("bearer "):
         return hdr[7:].strip()
-    return urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query).get("token", [""])[0]
+    return ""
 
 
 def _user_from_request(handler):
