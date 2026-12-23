@@ -104,10 +104,15 @@ def _bridge_user():
 
 
 def _bearer_token(handler):
+    """Credentials come from the Authorization header only.
+
+    A ?token= query fallback used to exist; it leaks session tokens into access
+    logs, proxy logs, browser history and Referer headers, so it is gone.
+    """
     hdr = handler.headers.get("Authorization", "")
     if hdr.lower().startswith("bearer "):
         return hdr[7:].strip()
-    return urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query).get("token", [""])[0]
+    return ""
 
 
 def _user_from_request(handler):
@@ -231,8 +236,12 @@ class Handler(BaseHTTPRequestHandler):
                     "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
                 })
             if path == "/api/v1/friends":
-                _user_from_request(self)
-                return self._send(200, {"friends": engine.list_friends()})
+                user = _user_from_request(self)
+                friends = engine.list_friends()
+                if not admin.is_admin(user):
+                    # peer URLs and error details are admin-only
+                    friends = [{"name": f["name"]} for f in friends]
+                return self._send(200, {"friends": friends})
             if path == "/api/v1/keys":
                 user = _user_from_request(self)
                 return self._send(200, {"keys": auth.list_api_keys(user["id"])})
@@ -329,7 +338,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not _RL.allow(f"{key}:{_client_ip(self)}", limit, 60):
                     raise ApiError("Zu viele Anfragen – bitte kurz warten", 429)
             if path == "/api/v1/register":
-                uid = auth.register(uname, _text(body.get("password"), 200, coerce=False))
+                uid = auth.register(uname, _text(body.get("password"), 200, coerce=False),
+                                    bootstrap=body.get("bootstrap"))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
                 return self._send(200, {"token": auth.login(uname, _text(body.get("password"), 200, coerce=False))})

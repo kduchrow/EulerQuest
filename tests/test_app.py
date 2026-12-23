@@ -698,6 +698,24 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(glob["scope"], "global")
         self.assertIn(name, [r["name"] for r in glob["leaderboard"]])
 
+    def test_friends_list_hides_peer_details_from_non_admins(self):
+        name, tok = self._user("frnd")
+        os.environ["MATHQUEST_ADMIN_USERS"] = name
+        try:
+            self.req("POST", "/api/v1/friends", {"name": "PeerX", "url": "http://127.0.0.1:9"}, token=tok)
+            st, data = self.req("GET", "/api/v1/friends", token=tok)
+            self.assertEqual(st, 200)
+            self.assertEqual(data["friends"][0]["url"], "http://127.0.0.1:9")
+            other, tok2 = self._user("frnd2")
+            st, data2 = self.req("GET", "/api/v1/friends", token=tok2)
+            self.assertEqual(st, 200)
+            self.assertTrue(data2["friends"])
+            self.assertNotIn("url", data2["friends"][0])
+            self.assertEqual(data2["friends"][0]["name"], "PeerX")
+            self.req("POST", "/api/v1/friends/remove", {"url": "http://127.0.0.1:9"}, token=tok)
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+
     def test_type_confusion_returns_4xx_not_500_and_no_internals(self):
         st, body = self.req("POST", "/api/v1/login", {"username": ["a"], "password": "x"})
         self.assertEqual(st, 400, body)
@@ -799,6 +817,86 @@ class ReceiptHashTests(unittest.TestCase):
             )
         after = ledger.credits_summary()["credits"]
         self.assertEqual(after - before, ledger.CREDIT_DAILY_CAP)
+class QueryTokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db.init_db()
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def test_token_in_query_string_is_not_accepted(self):
+        uname = "qtok" + uuid.uuid4().hex[:5]
+        uid = auth.register(uname, "geheim")
+        tok = auth.issue_token(uid)
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/v1/me?token={tok}")
+        try:
+            urllib.request.urlopen(r, timeout=5)
+            self.fail("query token was accepted")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 401)
+        r2 = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/v1/me")
+        r2.add_header("Authorization", "Bearer " + tok)
+        with urllib.request.urlopen(r2, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+
+
+class AdminNameTests(unittest.TestCase):
+    def test_registration_cannot_claim_configured_admin_name(self):
+        db.init_db()
+        os.environ["MATHQUEST_ADMIN_USERS"] = "admin, boss"
+        os.environ["MATHQUEST_ADMIN_BOOTSTRAP"] = "boot-secret"
+        try:
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("Boss", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim", bootstrap="wrong")
+            # the operator can create the admin account with the bootstrap token
+            self.assertTrue(auth.register("admin", "geheim", bootstrap="boot-secret"))
+            # a regular name still works without any token
+            self.assertTrue(auth.register("normal" + uuid.uuid4().hex[:4], "geheim"))
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+            os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
+
+
+class StreakCheatTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+
+    def _insert_lessons(self, uid):
+        state = engine.daily_state(uid)
+        return [l for l in state["lessons"] if l["kind"] in ("warmup", "equation")]
+
+    def test_all_wrong_answers_do_not_complete_the_day(self):
+        uid = auth.register("wrng" + uuid.uuid4().hex[:5], "geheim")
+        for lesson in self._insert_lessons(uid):
+            for t in lesson["tasks"]:
+                engine.submit_answer(uid, lesson["id"], "0")
+                engine.submit_answer(uid, lesson["id"], "0")
+        day = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (uid, engine.today()))
+        self.assertFalse(day["completed"])
+        self.assertEqual(db.one("SELECT streak FROM users WHERE id=?", (uid,))["streak"], 0)
+
+    def test_one_correct_answer_is_enough(self):
+        uid = auth.register("crct" + uuid.uuid4().hex[:5], "geheim")
+        for lesson in self._insert_lessons(uid):
+            for i, t in enumerate(lesson["tasks"]):
+                if i == 0:
+                    ans = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], t["seq"]))["answer"]
+                    engine.submit_answer(uid, lesson["id"], ans)
+                else:
+                    engine.submit_answer(uid, lesson["id"], "0")
+                    engine.submit_answer(uid, lesson["id"], "0")
+        day = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (uid, engine.today()))
+        self.assertTrue(day["completed"])
+        self.assertEqual(db.one("SELECT streak FROM users WHERE id=?", (uid,))["streak"], 1)
 
 class FeedbackAbuseTests(unittest.TestCase):
     def setUp(self):
