@@ -72,7 +72,7 @@ def daily_message(user):
         *_lesson_lines(state),
         "",
         "Antworte einfach mit der Lösung – ich ordne sie der nächsten offenen Aufgabe zu.",
-        "Gezielt: !1 <antwort>, !2 <antwort>, !3 <antwort>. Mehr: !hilfe",
+        "Gezielt: !1 <antwort>, !2 <antwort>, !3 <antwort>, !4 <antwort> (Mission). Mehr: !hilfe",
     ]
     return "\n".join(lines)
 
