@@ -55,6 +55,7 @@ def main():
             "MATHQUEST_NODE_NAME": f"node-{name}",
             "MATHQUEST_NODE_URL": f"http://127.0.0.1:{port}",
             "MATHQUEST_ADMIN_USERS": "alice,bob",
+            "MATHQUEST_ADMIN_BOOTSTRAP": "e2e-bootstrap",
             "MATHQUEST_MATRIX_ENABLED": "0",
         })
         log = open(os.path.join(tmp, f"{name}.log"), "w")
@@ -63,9 +64,9 @@ def main():
         a, b = "http://127.0.0.1:8492", "http://127.0.0.1:8493"
         wait(a)
         wait(b)
-        tok = req(a + "/api/v1/register", "POST", {"username": "alice", "password": "test1234"})["token"]
+        tok = req(a + "/api/v1/register", "POST", {"username": "alice", "password": "test1234", "bootstrap": "e2e-bootstrap"})["token"]
         h = {"Authorization": "Bearer " + tok}
-        tok_b = req(b + "/api/v1/register", "POST", {"username": "bob", "password": "test1234"})["token"]
+        tok_b = req(b + "/api/v1/register", "POST", {"username": "bob", "password": "test1234", "bootstrap": "e2e-bootstrap"})["token"]
         hb = {"Authorization": "Bearer " + tok_b}
         daily = req(a + "/api/v1/daily", headers=h)
 

@@ -774,6 +774,25 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class AdminNameTests(unittest.TestCase):
+    def test_registration_cannot_claim_configured_admin_name(self):
+        db.init_db()
+        os.environ["MATHQUEST_ADMIN_USERS"] = "admin, boss"
+        os.environ["MATHQUEST_ADMIN_BOOTSTRAP"] = "boot-secret"
+        try:
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("Boss", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim", bootstrap="wrong")
+            # the operator can create the admin account with the bootstrap token
+            self.assertTrue(auth.register("admin", "geheim", bootstrap="boot-secret"))
+            # a regular name still works without any token
+            self.assertTrue(auth.register("normal" + uuid.uuid4().hex[:4], "geheim"))
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+            os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
 class StreakCheatTests(unittest.TestCase):
     def setUp(self):
         db.init_db()
