@@ -131,7 +131,8 @@ def _slim_daily(user_id):
             "status": lesson["status"],
             "done": lesson["done"],
             "total": lesson["total"],
-            "next_task": None if not open_task else {"seq": open_task["seq"], "prompt": open_task["prompt"]},
+            "next_task": None if not open_task else {"seq": open_task["seq"], "prompt": open_task["prompt"],
+                                                            "why": open_task.get("why"), "topic": open_task.get("topic")},
         })
     return {
         "day": state["day"],

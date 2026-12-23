@@ -77,7 +77,42 @@ def _lesson_evidence(lesson):
             "attempted": t["correct"] is not None,
             "elapsed_ms": t["elapsed_ms"],
         })
-    return {"engine_version": xp.ENGINE_VERSION, "day": lesson["day"], "tasks": tasks}
+    evidence = {"engine_version": xp.ENGINE_VERSION, "day": lesson["day"], "tasks": tasks}
+    pc = db.one("SELECT hash FROM precommits WHERE lesson_id=?", (lesson["id"],))
+    if pc:
+        evidence["precommit"] = pc["hash"]
+    return evidence
+
+
+# ---------------------------------------------------------------- precommit (#19)
+# A lesson's task set is committed before the first answer: the hash over
+# (seq, prompt, expected) is stored in `precommits` and referenced by every later
+# receipt. Peers recompute the hash from the receipt evidence, so a receipt whose
+# task set differs from the commitment is rejected.
+
+
+def precommit_tasks(tasks):
+    payload = [{"seq": t.get("seq"), "prompt": t.get("prompt"), "expected": t.get("expected")} for t in tasks]
+    return _sha256(canonical(payload))
+
+
+def precommit_lesson(lesson_id):
+    lesson = db.one("SELECT * FROM lessons WHERE id=?", (lesson_id,))
+    if not lesson:
+        return None
+    existing = db.one("SELECT hash FROM precommits WHERE lesson_id=?", (lesson_id,))
+    if existing:
+        return existing["hash"]
+    rows = db.query("SELECT seq, prompt, answer FROM tasks WHERE lesson_id=? ORDER BY seq", (lesson_id,))
+    tasks = [{"seq": r["seq"], "prompt": r["prompt"], "expected": r["answer"]} for r in rows]
+    if not tasks:
+        return None
+    digest = _sha256(canonical(tasks))
+    db.execute(
+        "INSERT OR IGNORE INTO precommits(lesson_id, user_id, day, kind, hash, created_at) VALUES(?,?,?,?,?,?)",
+        (lesson_id, lesson["user_id"], lesson["day"], lesson["kind"], digest, db.now()),
+    )
+    return digest
 
 
 # ---------------------------------------------------------------- recording
@@ -166,6 +201,13 @@ def evaluate(receipt, evidence):
     if not got_hash or got_hash != want_hash:
         # an omitted hash used to skip the check entirely, which let anyone mint "valid" receipts
         errors.append("Beleg-Hash fehlt oder passt nicht zu Inhalt + Vorgänger-Hash")
+    precommit = evidence.get("precommit")
+    if precommit:
+        want_pc = precommit_tasks(
+            [{"seq": t.get("seq"), "prompt": t.get("prompt"), "expected": t.get("expected")} for t in tasks]
+        )
+        if str(precommit) != want_pc:
+            errors.append("Precommit-Hash passt nicht zu den Aufgaben")
     return {"valid": not errors, "expected_xp": expected, "errors": errors}
 
 
@@ -247,17 +289,47 @@ def verify_with_peers(receipt_id):
     return db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
 
 
-def _apply_status(receipt_id):
-    rows = db.query(
-        "SELECT verdict, COUNT(*) AS c FROM attestations WHERE receipt_id=? GROUP BY verdict",
-        (receipt_id,),
+HIGH_VALUE_XP = 200
+
+
+def min_validators_high():
+    """Distinct validators required for receipts at or above HIGH_VALUE_XP (#19)."""
+    try:
+        return max(1, int(os.environ.get("MATHQUEST_MIN_VALIDATORS_HIGH", "2")))
+    except ValueError:
+        return 2
+
+
+def validator_weight(peer_url):
+    """Credit weight of one validator (#19): its verifiable witness credits, capped.
+
+    A peer that has confirmed nothing yet weighs 1 (one confirming voice); a peer
+    with many verified confirmations counts up to CREDIT_DAILY_CAP. That keeps
+    the per-day cap meaningful and makes high-credit validators count more.
+    """
+    row = db.one(
+        "SELECT COUNT(DISTINCT a.receipt_id) AS c FROM attestations a "
+        "JOIN receipts r ON r.id = a.receipt_id WHERE a.peer_url=? AND a.verdict='confirmed'",
+        (peer_url,),
     )
-    counts = {r["verdict"]: r["c"] for r in rows}
-    confirmed = counts.get("confirmed", 0)
-    rejected = counts.get("rejected", 0)
+    credits = int((row or {}).get("c") or 0)
+    return max(1, min(CREDIT_DAILY_CAP, credits))
+
+
+def _apply_status(receipt_id):
+    rows = db.query("SELECT peer_url, verdict FROM attestations WHERE receipt_id=?", (receipt_id,))
+    confirmed_peers = [r["peer_url"] for r in rows if r["verdict"] == "confirmed"]
+    rejected = sum(1 for r in rows if r["verdict"] == "rejected")
+    confirmed = len(confirmed_peers)
+    weight = sum(validator_weight(u) for u in confirmed_peers)
+    required = min_confirmations()
+    receipt = db.one("SELECT xp FROM receipts WHERE id=?", (receipt_id,)) or {}
+    xp_value = int(receipt.get("xp") or 0)
     if rejected:
         status = "disputed"
-    elif confirmed >= min_confirmations():
+    elif confirmed >= required and weight >= required and (
+        xp_value < HIGH_VALUE_XP or confirmed >= min_validators_high()
+    ):
         status = "confirmed"
     else:
         status = "pending"

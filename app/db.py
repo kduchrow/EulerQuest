@@ -158,6 +158,22 @@ CREATE TABLE IF NOT EXISTS audit (
     action TEXT NOT NULL,
     detail TEXT
 );
+CREATE TABLE IF NOT EXISTS precommits (
+    lesson_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS certificates (
+    user_id INTEGER NOT NULL,
+    arc_id TEXT NOT NULL,
+    week TEXT NOT NULL,
+    day TEXT NOT NULL,
+    earned_at INTEGER NOT NULL,
+    UNIQUE(user_id, arc_id, week)
+);
 CREATE INDEX IF NOT EXISTS idx_lessons_user_day ON lessons(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_receipts_user_day ON receipts(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_tasks_lesson ON tasks(lesson_id, seq);
@@ -181,6 +197,7 @@ def init_db():
     conn.executescript(SCHEMA)
     _migrate(conn)
     conn.commit()
+    _ensure_module_schemas()
     # node identity (env wins over stale meta; node_id is generated once)
     if not get_meta("node_id"):
         set_meta("node_id", uuid.uuid4().hex[:16])
@@ -211,6 +228,49 @@ def _migrate(conn):
     acols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
     if "attempts" not in acols:
         conn.execute("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+    # issue #8 (why/topic), #10 (skill map), #16 (formula card key)
+    if "topic" not in acols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN topic TEXT")
+    if "why" not in acols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN why TEXT")
+    # issue #15 (evening reminder opt-out), #11 (Euler accessory), #14 (blitz best)
+    if "notify_evening" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN notify_evening INTEGER NOT NULL DEFAULT 1")
+    if "euler_accessory" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN euler_accessory TEXT")
+    if "blitz_best" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN blitz_best INTEGER NOT NULL DEFAULT 0")
+    # module-owned tables (mistakes, achievements, blitz, duels, formulas, ...)
+    _ensure_module_schemas()
+    # issue #8 backfill: existing tasks without why/topic get the default by kind
+    try:
+        conn.execute(
+            "UPDATE tasks SET topic=COALESCE(topic, CASE kind WHEN 'quadratic' THEN 'quadratic' "
+            "WHEN 'system' THEN 'systems' WHEN 'numeric' THEN 'sequences' WHEN 'int' THEN 'arithmetic' "
+            "WHEN 'rational' THEN 'arithmetic' END) WHERE topic IS NULL"
+        )
+        conn.commit()
+    except Exception:  # noqa: BLE001 - best effort on legacy DBs
+        pass
+
+
+MODULE_SCHEMA_MODULES = ("mistakes", "trophies", "formulas", "blitz", "duels", "arcs")
+
+
+def _ensure_module_schemas():
+    """Create tables owned by feature modules (each exposes SCHEMA + ensure_schema)."""
+    import importlib
+
+    for name in MODULE_SCHEMA_MODULES:
+        try:
+            mod = importlib.import_module("." + name, __name__.rsplit(".", 1)[0])
+        except Exception:  # noqa: BLE001 - module not shipped in this deployment
+            continue
+        try:
+            if hasattr(mod, "ensure_schema"):
+                mod.ensure_schema()
+        except Exception:  # noqa: BLE001 - a broken feature schema must not block startup
+            pass
 
 
 def get_meta(key, default=None):

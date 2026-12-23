@@ -210,6 +210,36 @@
 
     <div id="lessons"></div>
 
+    <div class="card" id="activityCard">
+      <b>📊 Aktivität (12 Wochen)</b>
+      <div id="heatmap" style="display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:10px"></div>
+      <div class="muted" id="heatmapHint" style="font-size:12px;margin-top:6px"></div>
+    </div>
+    <div class="card" id="topicsCard">
+      <b>🧭 Themenkarte</b>
+      <div id="topicBars" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="mistakesCard">
+      <b>📕 Fehler-Wiederholung</b>
+      <div id="mistakesBox" class="muted" style="font-size:13px;margin-top:6px"></div>
+    </div>
+    <div class="card" id="blitzCard">
+      <b>⚡ Blitz (60 Sekunden)</b>
+      <div id="blitzBox" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="trophyCard">
+      <b>🏆 Abzeichen</b>
+      <div id="trophyBox" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="formulaCard">
+      <b>📐 Spickzettel</b>
+      <div id="formulaBox" class="muted" style="font-size:13px;margin-top:6px"></div>
+    </div>
+    <div class="card" id="duelCard">
+      <b>⚔️ Wochen-Duell</b>
+      <div id="duelBox" class="muted" style="font-size:13px;margin-top:6px"></div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <div class="lesson-title">🏆 Highscore</div>
@@ -319,6 +349,7 @@ async function refreshAll() {
     loadKeys();
     loadValidators();
     loadLedger();
+    loadExtras();
   } catch (e) {
     if (String(e.message).includes("eingeloggt")) { logout(); }
     else { mood("Euler: „Hm, da ist was schiefgelaufen: " + e.message + "“"); }
@@ -332,11 +363,12 @@ function render(me, daily) {
   $("sLevels").textContent = me.levels.warmup + "/" + me.levels.equation + "/" + me.levels.challenge;
   $("sConfirmed").textContent = (me.confirmed_points || 0) + (me.pending_points ? " (+" + me.pending_points + " offen)" : "");
 
-  const icons = { warmup: "🧠", equation: "✏️", challenge: "🔥" };
+  const icons = { warmup: "🧠", equation: "✏️", challenge: "🔥", mission: "🚀" };
   const hints = {
     warmup: "Kopfrechnen – 5 Aufgaben",
     equation: "Gleichung nach x auflösen – 3 Aufgaben",
     challenge: "Über deinem Level. Scheitern ist erlaubt, Erklärung kommt danach.",
+    mission: "Tagesmission – optional, zählt nicht für Streak, gibt extra Punkte.",
   };
   const box = $("lessons");
   box.innerHTML = "";
@@ -371,6 +403,7 @@ function render(me, daily) {
       html += `<div class="muted" style="font-size:13px">Aufgabe ${t.seq}: ${escapeHtml(t.prompt)}</div>
                <div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'} – deine Antwort: ${escapeHtml(t.user_answer || '')}${t.answer ? ' (richtig: ' + escapeHtml(t.answer) + ')' : ''}</div>`;
       if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
+      if (t.why) html += `<div class="muted" style="font-size:12px">💡 Wofür du das brauchst: ${escapeHtml(t.why)}</div>`;
     });
     const open = lesson.tasks.find(t => !t.answered);
     if (open) {
@@ -410,7 +443,19 @@ async function submit(lessonId) {
       msg = "Euler: „Nicht ganz. Richtig wäre: " + res.expected + ". Schau dir den Rechenweg an.“";
     }
     await refreshAll();
-    mood(msg);
+    mood(res.outcome ? res.outcome : msg);
+    if (res.outcome_svg) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = res.outcome_svg;
+      $("lessons").prepend(card);
+    }
+    if (res.certificate && res.certificate.text) {
+      const c = document.createElement("div");
+      c.className = "card ok";
+      c.textContent = "🎖️ " + res.certificate.text;
+      $("lessons").prepend(c);
+    }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
   }
@@ -421,7 +466,19 @@ async function feedback(lessonId, fb) {
     const res = await api("/feedback", { method: "POST", body: JSON.stringify({ lesson_id: lessonId, feedback: fb }) });
     const msg = "Euler: „Notiert – morgen Level " + res.next_level + " in dieser Einheit.“";
     await refreshAll();
-    mood(msg);
+    mood(res.outcome ? res.outcome : msg);
+    if (res.outcome_svg) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = res.outcome_svg;
+      $("lessons").prepend(card);
+    }
+    if (res.certificate && res.certificate.text) {
+      const c = document.createElement("div");
+      c.className = "card ok";
+      c.textContent = "🎖️ " + res.certificate.text;
+      $("lessons").prepend(c);
+    }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
   }
@@ -736,6 +793,148 @@ function setupOnlineBanner() {
   update();
 }
 
+
+// ---------------------------------------------------------------- enhancements (#7-#19)
+let BLITZ = null;
+
+async function loadExtras() {
+  try { renderHeatmap(await api("/stats/history?days=84")); } catch (e) {}
+  try { renderTopics(await api("/topics")); } catch (e) {}
+  try { renderTrophies(await api("/achievements")); } catch (e) {}
+  try { renderFormulas(await api("/formulas")); } catch (e) {}
+  try { renderMistakes(await api("/mistakes")); } catch (e) {}
+  try { renderDuels(await api("/duels")); } catch (e) {}
+}
+
+function renderHeatmap(data) {
+  const box = $("heatmap");
+  if (!box) return;
+  const hist = (data.history || []).slice(-84);
+  box.innerHTML = hist.map((d) => {
+    const a = d.answered || 0;
+    const lvl = a === 0 ? 0 : a <= 2 ? 1 : a <= 5 ? 2 : a <= 9 ? 3 : 4;
+    const colors = ["#1c2333", "#1e4d3a", "#2a7a55", "#3fae73", "#63d68f"];
+    return `<div title="${d.day}: ${a} Aufgaben, ${d.correct} richtig, ${d.points} P${d.completed ? ", Tag geschafft" : ""}" style="height:14px;border-radius:3px;background:${colors[lvl]}"></div>`;
+  }).join("");
+  const total = hist.reduce((n, d) => n + (d.answered || 0), 0);
+  const days = hist.filter((d) => d.completed).length;
+  $("heatmapHint").textContent = `Letzte 12 Wochen: ${total} Aufgaben, ${days} geschaffte Tage.`;
+}
+
+function renderTopics(data) {
+  const box = $("topicBars");
+  if (!box) return;
+  const topics = data.topics || {};
+  const labels = data.labels || {};
+  const ids = Object.keys(labels);
+  const rows = ids.filter((id) => topics[id] && topics[id].answered > 0);
+  if (!rows.length) { box.innerHTML = '<div class="muted" style="font-size:13px">Noch keine Daten.</div>'; return; }
+  box.innerHTML = rows.map((id) => {
+    const t = topics[id];
+    const m = Math.round(t.mastery || 0);
+    return `<div style="display:flex;align-items:center;gap:8px;margin:4px 0">
+      <div style="flex:0 0 150px;font-size:13px">${escapeHtml(labels[id] || id)}</div>
+      <div style="flex:1;background:#1c2333;border-radius:4px;height:10px"><div style="width:${m}%;height:10px;border-radius:4px;background:linear-gradient(90deg,#3fae73,#63d68f)"></div></div>
+      <div style="flex:0 0 46px;text-align:right;font-size:12px">${m} %</div></div>`;
+  }).join("") + ((data.weakest || []).length ? `<div class="muted" style="font-size:12px;margin-top:6px">Schwächen: ${data.weakest.map((w) => escapeHtml(labels[w] || w)).join(", ")}</div>` : "");
+}
+
+function renderTrophies(data) {
+  const box = $("trophyBox");
+  if (!box) return;
+  const earned = data.achievements || [];
+  if (!earned.length) { box.innerHTML = '<div class="muted" style="font-size:13px">Noch keine Abzeichen.</div>'; return; }
+  const unlocked = new Set(data.unlocked_accessories || []);
+  box.innerHTML = earned.map((a) => `<div style="font-size:13px;margin:2px 0">🏅 <b>${escapeHtml(a.title)}</b> – <span class="muted">${escapeHtml(a.description || "")}</span></div>`).join("")
+    + ((data.accessories || []).filter((x) => unlocked.has(x.code)).map((x) =>
+      `<button class="ghost small ${data.accessory === x.code ? "active" : ""}" onclick="setAccessory('${x.code}')">${escapeHtml(x.title)}</button>`).join(" "));
+}
+
+async function setAccessory(code) {
+  try { await api("/account/accessory", { method: "POST", body: JSON.stringify({ accessory: code }) }); mood("Euler: „Schick!“"); loadExtras(); } catch (e) { mood("Euler: „" + e.message + "“"); }
+}
+
+function renderFormulas(data) {
+  const box = $("formulaBox");
+  if (!box) return;
+  const done = (data.formulas || []).filter((f) => f.unlocked);
+  if (!done.length) { box.textContent = "Noch keine Formel-Karten – beantworte Aufgaben, dann sammeln sie sich an."; return; }
+  box.innerHTML = done.map((f) => `<div style="font-size:13px;margin:4px 0"><b>${escapeHtml(f.title)}</b>: <code>${escapeHtml(f.formula)}</code><div class="muted" style="font-size:12px">${escapeHtml(f.example)}</div></div>`).join("");
+}
+
+function renderMistakes(data) {
+  const box = $("mistakesBox");
+  if (!box) return;
+  const due = data.due || [];
+  if (!due.length) { box.textContent = "Keine fälligen Fehler – alles wiederholt."; return; }
+  const m = due[0];
+  box.innerHTML = `<div>${due.length} Fehler fällig.</div><div style="margin-top:4px">${escapeHtml(m.prompt)}</div>
+    <div class="row" style="margin-top:6px"><input id="mistakeAns" type="text" placeholder="Deine Antwort"> <button class="small" onclick="answerMistake(${m.id})">Prüfen</button></div>`;
+}
+
+async function answerMistake(id) {
+  const val = $("mistakeAns").value.trim();
+  if (!val) return;
+  try {
+    const res = await api("/mistakes/answer", { method: "POST", body: JSON.stringify({ id, answer: val }) });
+    mood(res.correct ? "Euler: „Richtig! Fehler-Box " + res.box + "“" : "Euler: „Noch nicht. Richtig wäre: " + res.expected + "“");
+    loadExtras();
+  } catch (e) { mood("Euler: „" + e.message + "“"); }
+}
+
+function renderBlitz() {
+  const box = $("blitzBox");
+  if (!box) return;
+  if (!BLITZ) {
+    box.innerHTML = '<button class="small" onclick="blitzStart()">⚡ Blitz starten</button><span class="muted" style="font-size:12px;margin-left:8px">60 Sekunden, so viele Aufgaben wie möglich.</span>';
+    return;
+  }
+  box.innerHTML = `<div class="muted" style="font-size:12px">⚡ ${BLITZ.remaining} s · ${BLITZ.score} Punkte</div>
+    <div class="prompt">${escapeHtml(BLITZ.task ? BLITZ.task.prompt : "Vorbei!")}</div>
+    ${BLITZ.task ? `<div class="row"><input id="blitzAns" type="text" placeholder="Antwort" onkeydown="if(event.key==='Enter')blitzAnswer()"> <button class="small" onclick="blitzAnswer()">Abgeben</button></div>` : ""}`;
+}
+
+async function blitzStart() {
+  try {
+    const r = await api("/blitz/start", { method: "POST", body: "{}" });
+    BLITZ = { id: r.id, task: r.task, score: 0, remaining: r.seconds, deadline: r.deadline };
+    renderBlitz();
+    BLITZ.timer = setInterval(() => {
+      if (!BLITZ) return;
+      BLITZ.remaining = Math.max(0, Math.round(BLITZ.deadline - Date.now() / 1000));
+      if (BLITZ.remaining <= 0) { clearInterval(BLITZ.timer); BLITZ.task = null; BLITZ.remaining = 0; renderBlitz(); }
+      else renderBlitz();
+    }, 1000);
+  } catch (e) { mood("Euler: „" + e.message + "“"); }
+}
+
+async function blitzAnswer() {
+  if (!BLITZ) return;
+  const val = ($("blitzAns") || {}).value || "";
+  if (!val.trim()) return;
+  try {
+    const r = await api("/blitz/answer", { method: "POST", body: JSON.stringify({ round_id: BLITZ.id, answer: val }) });
+    BLITZ.score = r.score;
+    BLITZ.task = r.next;
+    BLITZ.remaining = r.remaining_seconds;
+    if (r.ended) { clearInterval(BLITZ.timer); mood("Euler: „Blitz vorbei – " + r.score + " Punkte!“"); BLITZ = null; renderBlitz(); loadExtras(); return; }
+    renderBlitz();
+  } catch (e) { mood("Euler: „" + e.message + "“"); }
+}
+
+function renderDuels(data) {
+  const box = $("duelBox");
+  if (!box) return;
+  const ds = data.duels || [];
+  if (!ds.length) { box.textContent = "Kein Duell diese Woche. (Admin: Duell über die API anlegen.)"; return; }
+  box.innerHTML = ds.map((d) => `<div style="margin:3px 0">⚔️ <b>${escapeHtml(d.peer_player)}</b> (${escapeHtml(d.peer_url)}) – ${escapeHtml(d.status)}
+    ${d.status === "pending" ? ` <button class="ghost small" onclick="duelRespond(${d.id}, true)">Annehmen</button> <button class="ghost small" onclick="duelRespond(${d.id}, false)">Ablehnen</button>` : ""}</div>`).join("");
+}
+
+async function duelRespond(id, accept) {
+  try { await api("/duels/respond", { method: "POST", body: JSON.stringify({ id, accept }) }); loadExtras(); } catch (e) { mood("Euler: „" + e.message + "“"); }
+}
+
 // ---------------------------------------------------------------- shortcuts (?action=...)
 function applyShortcut() {
   const action = new URLSearchParams(location.search).get("action");
@@ -752,6 +951,7 @@ if ("serviceWorker" in navigator) {
 }
 
 if (TOKEN) refreshAll();
+renderBlitz();
 </script>
 </body>
 </html>
