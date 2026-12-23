@@ -236,8 +236,12 @@ class Handler(BaseHTTPRequestHandler):
                     "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
                 })
             if path == "/api/v1/friends":
-                _user_from_request(self)
-                return self._send(200, {"friends": engine.list_friends()})
+                user = _user_from_request(self)
+                friends = engine.list_friends()
+                if not admin.is_admin(user):
+                    # peer URLs and error details are admin-only
+                    friends = [{"name": f["name"]} for f in friends]
+                return self._send(200, {"friends": friends})
             if path == "/api/v1/keys":
                 user = _user_from_request(self)
                 return self._send(200, {"keys": auth.list_api_keys(user["id"])})
