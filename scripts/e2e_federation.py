@@ -35,7 +35,7 @@ def wait_healthy(base):
 def play(base, db_path, username):
     import sqlite3
 
-    tok = req(base + "/api/v1/register", "POST", {"username": username, "password": "test1234"})["token"]
+    tok = req(base + "/api/v1/register", "POST", {"username": username, "password": "test1234", "bootstrap": "e2e-bootstrap"})["token"]
     h = {"Authorization": "Bearer " + tok}
     daily = req(base + "/api/v1/daily", headers=h)
     con = sqlite3.connect(db_path)
@@ -61,6 +61,7 @@ def main():
             "MATHQUEST_PORT": str(port),
             "MATHQUEST_NODE_NAME": node,
             "MATHQUEST_ADMIN_USERS": "alice,bob",
+            "MATHQUEST_ADMIN_BOOTSTRAP": "e2e-bootstrap",
             "MATHQUEST_MATRIX_ENABLED": "0",
         })
         log = open(os.path.join(tmp, f"{name}.log"), "w")

@@ -800,6 +800,56 @@ class QueryTokenTests(unittest.TestCase):
         r2.add_header("Authorization", "Bearer " + tok)
         with urllib.request.urlopen(r2, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
+class AdminNameTests(unittest.TestCase):
+    def test_registration_cannot_claim_configured_admin_name(self):
+        db.init_db()
+        os.environ["MATHQUEST_ADMIN_USERS"] = "admin, boss"
+        os.environ["MATHQUEST_ADMIN_BOOTSTRAP"] = "boot-secret"
+        try:
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("Boss", "geheim")
+            with self.assertRaises(ValueError):
+                auth.register("admin", "geheim", bootstrap="wrong")
+            # the operator can create the admin account with the bootstrap token
+            self.assertTrue(auth.register("admin", "geheim", bootstrap="boot-secret"))
+            # a regular name still works without any token
+            self.assertTrue(auth.register("normal" + uuid.uuid4().hex[:4], "geheim"))
+        finally:
+            os.environ.pop("MATHQUEST_ADMIN_USERS", None)
+            os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
+class StreakCheatTests(unittest.TestCase):
+    def setUp(self):
+        db.init_db()
+
+    def _insert_lessons(self, uid):
+        state = engine.daily_state(uid)
+        return [l for l in state["lessons"] if l["kind"] in ("warmup", "equation")]
+
+    def test_all_wrong_answers_do_not_complete_the_day(self):
+        uid = auth.register("wrng" + uuid.uuid4().hex[:5], "geheim")
+        for lesson in self._insert_lessons(uid):
+            for t in lesson["tasks"]:
+                engine.submit_answer(uid, lesson["id"], "0")
+                engine.submit_answer(uid, lesson["id"], "0")
+        day = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (uid, engine.today()))
+        self.assertFalse(day["completed"])
+        self.assertEqual(db.one("SELECT streak FROM users WHERE id=?", (uid,))["streak"], 0)
+
+    def test_one_correct_answer_is_enough(self):
+        uid = auth.register("crct" + uuid.uuid4().hex[:5], "geheim")
+        for lesson in self._insert_lessons(uid):
+            for i, t in enumerate(lesson["tasks"]):
+                if i == 0:
+                    ans = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], t["seq"]))["answer"]
+                    engine.submit_answer(uid, lesson["id"], ans)
+                else:
+                    engine.submit_answer(uid, lesson["id"], "0")
+                    engine.submit_answer(uid, lesson["id"], "0")
+        day = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (uid, engine.today()))
+        self.assertTrue(day["completed"])
+        self.assertEqual(db.one("SELECT streak FROM users WHERE id=?", (uid,))["streak"], 1)
 
 class FeedbackAbuseTests(unittest.TestCase):
     def setUp(self):

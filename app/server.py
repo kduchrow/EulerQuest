@@ -334,7 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not _RL.allow(f"{key}:{_client_ip(self)}", limit, 60):
                     raise ApiError("Zu viele Anfragen – bitte kurz warten", 429)
             if path == "/api/v1/register":
-                uid = auth.register(uname, _text(body.get("password"), 200, coerce=False))
+                uid = auth.register(uname, _text(body.get("password"), 200, coerce=False),
+                                    bootstrap=body.get("bootstrap"))
                 return self._send(201, {"user_id": uid, "token": auth.issue_token(uid)})
             if path == "/api/v1/login":
                 return self._send(200, {"token": auth.login(uname, _text(body.get("password"), 200, coerce=False))})
