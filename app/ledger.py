@@ -14,9 +14,10 @@ import json
 import os
 import secrets
 import threading
+import time
 import urllib.request
 
-from . import db, generators, xp
+from . import db, generators, ops, xp
 
 GENESIS = "0" * 64
 
@@ -34,6 +35,27 @@ def min_confirmations():
         return max(1, int(os.environ.get("MATHQUEST_MIN_CONFIRMATIONS", "1")))
     except ValueError:
         return 1
+
+
+def required_confirmations(peer_count=None):
+    """Confirmations needed for a receipt to count as verified.
+
+    With >= 3 friend servers a 2/3 quorum is required (3 -> 2, 4 -> 3, 6 -> 4);
+    below that the configured minimum (MATHQUEST_MIN_CONFIRMATIONS, default 1).
+    """
+    if peer_count is None:
+        peer_count = int((db.one("SELECT COUNT(*) AS c FROM peers") or {}).get("c") or 0)
+    base = min_confirmations()
+    if int(peer_count) >= 3:
+        base = max(base, (2 * int(peer_count) + 2) // 3)  # ceil(2 * peers / 3)
+    return base
+
+
+def max_verify_attempts():
+    try:
+        return max(1, int(os.environ.get("MATHQUEST_MAX_VERIFY_ATTEMPTS", "64")))
+    except ValueError:
+        return 64
 
 
 def receipt_body(row):
@@ -252,6 +274,10 @@ def verify_with_peers(receipt_id):
     row = db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
     if not row:
         return None
+    db.execute(
+        "UPDATE receipts SET verify_attempts=COALESCE(verify_attempts,0)+1, last_verify_at=? WHERE id=?",
+        (db.now(), receipt_id),
+    )
     peers = db.query("SELECT * FROM peers")
     if not peers:
         return row
@@ -282,11 +308,27 @@ def verify_with_peers(receipt_id):
             (receipt_id, peer["url"], verdict, detail, db.now()),
         )
     _apply_status(receipt_id)
+    _flag_if_stuck(receipt_id)
     try:
         maybe_checkpoint(publish=True, throttle_s=30)
     except Exception as exc:  # noqa: BLE001 - checkpointing must never break grading
         print("[ledger] checkpoint error:", exc)
     return db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
+
+
+def _flag_if_stuck(receipt_id):
+    """After MAX_VERIFY_ATTEMPTS without confirmation, raise an admin-visible error."""
+    row = db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
+    if not row or row["status"] != "pending":
+        return False
+    if int(row.get("verify_attempts") or 0) >= max_verify_attempts() and not row.get("verify_error"):
+        db.execute(
+            "UPDATE receipts SET verify_error=? WHERE id=?",
+            (f"max_attempts_reached ({max_verify_attempts()})", receipt_id),
+        )
+        ops.audit(None, "verify.max_attempts", f"{receipt_id} after {max_verify_attempts()} attempts")
+        return True
+    return False
 
 
 HIGH_VALUE_XP = 200
@@ -322,7 +364,7 @@ def _apply_status(receipt_id):
     rejected = sum(1 for r in rows if r["verdict"] == "rejected")
     confirmed = len(confirmed_peers)
     weight = sum(validator_weight(u) for u in confirmed_peers)
-    required = min_confirmations()
+    required = required_confirmations()
     receipt = db.one("SELECT xp FROM receipts WHERE id=?", (receipt_id,)) or {}
     xp_value = int(receipt.get("xp") or 0)
     if rejected:
@@ -339,10 +381,16 @@ def _apply_status(receipt_id):
     )
 
 
-def verify_pending(user_id=None, limit=20):
-    """Retry pending receipts (e.g. when a peer comes back online)."""
+def verify_pending(user_id=None, limit=20, force=False):
+    """Retry pending receipts (e.g. when a peer comes back online).
+
+    Receipts flagged as stuck (verify_error, MAX_VERIFY_ATTEMPTS reached) are
+    skipped by the automatic retry and only retried with force=True (admin).
+    """
     sql = "SELECT id FROM receipts WHERE status='pending'"
     args = []
+    if not force:
+        sql += " AND (verify_error IS NULL OR verify_error='')"
     if user_id is not None:
         sql += " AND user_id=?"
         args.append(user_id)
@@ -353,6 +401,69 @@ def verify_pending(user_id=None, limit=20):
             verify_with_peers(row["id"])
         except Exception as exc:  # noqa: BLE001
             print("[ledger] verify error:", exc)
+
+
+def admin_verify_status():
+    """Admin view: pending receipts, stuck ones (64 attempts exhausted), peers + quorum."""
+    pending = db.one("SELECT COUNT(*) AS c FROM receipts WHERE status='pending'")["c"]
+    stuck = db.query(
+        "SELECT seq, id, username, day, scope, xp, verify_attempts, last_verify_at, verify_error "
+        "FROM receipts WHERE status='pending' AND verify_error IS NOT NULL AND verify_error != '' "
+        "ORDER BY seq DESC LIMIT 100"
+    )
+    peers = db.one("SELECT COUNT(*) AS c FROM peers")["c"]
+    return {
+        "pending": int(pending),
+        "stuck": stuck,
+        "max_attempts": max_verify_attempts(),
+        "peers": int(peers),
+        "required_confirmations": required_confirmations(peers),
+    }
+
+
+def admin_verify_pending(limit=500):
+    """Admin: reset the attempt counters of all pending receipts and push them to all peers once."""
+    now = db.now()
+    cur = db.execute(
+        "UPDATE receipts SET verify_attempts=0, verify_error=NULL, last_verify_at=NULL "
+        "WHERE status='pending'"
+    )
+    reset = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+    verify_pending(limit=limit, force=True)
+    remaining = db.one("SELECT COUNT(*) AS c FROM receipts WHERE status='pending'")["c"]
+    confirmed = db.one("SELECT COUNT(*) AS c FROM receipts WHERE status='confirmed'")["c"]
+    ops.audit(None, "verify.manual_push", f"reset={reset} pending_left={remaining}")
+    return {"reset": reset, "pending_left": int(remaining), "confirmed_total": int(confirmed),
+            "peers": db.one("SELECT COUNT(*) AS c FROM peers")["c"], "at": now}
+
+
+_retry_started = False
+
+
+def start_retry_loop(interval_s=None):
+    """Background retry: every ~30 min (MATHQUEST_VERIFY_INTERVAL_MINUTES) re-verify pending receipts."""
+    global _retry_started
+    if _retry_started:
+        return None
+    if interval_s is None:
+        try:
+            interval_s = max(30, int(float(os.environ.get("MATHQUEST_VERIFY_INTERVAL_MINUTES", "30")) * 60))
+        except ValueError:
+            interval_s = 1800
+    _retry_started = True
+
+    def _loop():
+        time.sleep(min(20, interval_s))  # catch up quickly after a server restart
+        while True:
+            try:
+                verify_pending(limit=200)
+            except Exception as exc:  # noqa: BLE001 - the loop must never die
+                print("[ledger] verify retry error:", exc)
+            time.sleep(interval_s)
+
+    t = threading.Thread(target=_loop, daemon=True, name="mq-verify-retry")
+    t.start()
+    return t
 
 
 def verify_lesson_async(user_id, lesson_id):

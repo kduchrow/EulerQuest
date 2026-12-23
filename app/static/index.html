@@ -209,6 +209,7 @@
     </div>
 
     <div id="lessons"></div>
+    <div id="practiceCard"></div>
 
     <div class="card" id="activityCard">
       <b>📊 Aktivität (12 Wochen)</b>
@@ -418,6 +419,7 @@ function render(me, daily) {
     box.appendChild(el);
   });
 
+  renderPractice(daily.practice);
   if (me.user && me.user.is_admin) loadAdmin();
   if (daily.day_complete) mood("Euler: „Tag geschafft – Streak " + daily.streak + " 🔥. Sehr schön.“");
   else if (daily.lessons.every(l => l.status === "done")) mood("Euler: „Alles erledigt für heute. Ich bin beeindruckt.“");
@@ -793,6 +795,39 @@ function setupOnlineBanner() {
   update();
 }
 
+
+
+function renderPractice(p) {
+  const box = $("practiceCard");
+  if (!box) return;
+  if (!p) {
+    box.innerHTML = `<div class="card"><b>✏️ Lust auf mehr?</b>
+      <div class="muted" style="font-size:13px;margin:6px 0">Zusätzliche Übungsaufgabe – zählt nicht für Streak oder Punkte.</div>
+      <button class="small" onclick="practiceNew()">Neue Aufgabe generieren</button></div>`;
+    return;
+  }
+  const open = (p.tasks || []).find((t) => !t.answered);
+  let html = `<div class="card lesson"><div class="lesson-head"><div class="lesson-title">✏️ ${escapeHtml(p.label || "Übungsaufgabe")} <span class="pill">Level ${p.level}</span></div></div>`;
+  if (open) {
+    html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
+      <div class="row"><input id="ans-${p.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${p.id}')">
+      <button onclick="submit('${p.id}')">Abgeben</button></div>`;
+  } else {
+    (p.tasks || []).filter((t) => t.answered).forEach((t) => {
+      html += `<div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'}${t.answer ? ' – richtig wäre: ' + escapeHtml(t.answer) : ''}</div>`;
+      if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
+      if (t.why) html += `<div class="muted" style="font-size:12px">💡 Wofür du das brauchst: ${escapeHtml(t.why)}</div>`;
+    });
+    html += `<div class="row" style="margin-top:8px"><button class="small" onclick="practiceNew()">Noch eine Aufgabe</button></div>`;
+  }
+  html += `</div>`;
+  box.innerHTML = html;
+}
+
+async function practiceNew() {
+  try { await api("/practice", { method: "POST", body: "{}" }); await refreshAll(); }
+  catch (e) { mood("Euler: „" + e.message + "“"); }
+}
 
 // ---------------------------------------------------------------- enhancements (#7-#19)
 let BLITZ = null;
