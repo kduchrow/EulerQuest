@@ -470,6 +470,26 @@ automation:
           message: "Tag geschafft, {{ trigger.json.username }}! Streak {{ trigger.json.streak }}."
 ```
 
+### Bonus practice, verification retry & peer cache (0.8.0)
+
+- **Practice on demand**: `POST /api/v1/practice` (UI button "Neue Aufgabe generieren", chat `!extra`)
+  creates one extra task at the player's level (weakest topic first, else warmup → equation → challenge).
+  Practice lessons (`kind=practice`) never count for day completion/streak and award **no XP**; they feed
+  accuracy stats and the mistake notebook. Only one practice task is open at a time.
+- **Verification retry**: a background loop re-verifies pending receipts every
+  `MATHQUEST_VERIFY_INTERVAL_MINUTES` (default 30, first pass ~20 s after startup).
+  With ≥3 friend servers a receipt needs a **2/3 quorum** (`ceil(2·N/3)` confirmations, e.g. 3 → 2);
+  below that `MATHQUEST_MIN_CONFIRMATIONS` (default 1) applies. Every attempt is counted
+  (`receipts.verify_attempts`); after `MATHQUEST_MAX_VERIFY_ATTEMPTS` (default 64) the receipt is
+  flagged (`verify_error`) and an audit entry `verify.max_attempts` is written. Admin endpoints:
+  `GET /api/v1/admin/verify-status` (pending + stuck + required quorum) and
+  `POST /api/v1/admin/verify-pending` (reset counters and push all pending receipts to all peers once).
+- **Peer cache performance**: peer exports were fetched sequentially with a 60 s TTL and a 2.5 s timeout,
+  so one dead peer blocked the leaderboard for 2.5 s per expiry window (3 dead peers: 7.5 s on a cold call).
+  Now: 300 s TTL (`MATHQUEST_PEER_CACHE_SECONDS`), stale-while-revalidate (a stale cached export is served
+  immediately and refreshed in a background thread, deduplicated per peer), 1.5 s timeout, and cold-cache
+  peers are fetched in parallel (ThreadPoolExecutor).
+
 ## Known PoC limits
 
 - No email / password-reset-by-mail (admins can set a new password in the admin card)

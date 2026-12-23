@@ -16,7 +16,9 @@ POINTS = {
     "equation": {"per_task": 8, "max": 24},
     "challenge": {"attempt": 15, "correct": 40},
 }
-LESSON_LABEL = {"warmup": "Aufwärmen", "equation": "Gleichung", "challenge": "Herausforderung", "mission": "Mission"}
+LESSON_LABEL = {"warmup": "Aufwärmen", "equation": "Gleichung", "challenge": "Herausforderung",
+                "mission": "Mission", "practice": "Übungsaufgabe"}
+PRACTICE_KIND = "practice"
 _LESSON_ORDER = "CASE kind WHEN 'warmup' THEN 1 WHEN 'equation' THEN 2 WHEN 'challenge' THEN 3 ELSE 4 END"
 MISSION_KIND = "mission"
 _lock = threading.RLock()
@@ -28,12 +30,12 @@ def today():
 
 def _level_col(kind):
     return {"warmup": "level_warmup", "equation": "level_equation", "challenge": "level_challenge",
-            "mission": "level_warmup"}[kind]
+            "mission": "level_warmup", "practice": "level_warmup"}[kind]
 
 
 def _next_col(kind):
     return {"warmup": "next_warmup", "equation": "next_equation", "challenge": "next_challenge",
-            "mission": "next_warmup"}[kind]
+            "mission": "next_warmup", "practice": "next_warmup"}[kind]
 
 
 def ensure_user_row(user_id):
@@ -43,13 +45,13 @@ def ensure_user_row(user_id):
     return row
 
 
-def _create_lesson(user_id, day, kind, lvl, seed):
+def _create_lesson(user_id, day, kind, lvl, seed, tasks_override=None):
     lesson_id = f"l_{secrets.token_hex(6)}"
     db.execute(
         "INSERT INTO lessons(id, user_id, day, kind, level, created_at) VALUES(?,?,?,?,?,?)",
         (lesson_id, user_id, day, kind, lvl, db.now()),
     )
-    tasks = generators.generate_lesson(kind, lvl, seed)
+    tasks = tasks_override if tasks_override is not None else generators.generate_lesson(kind, lvl, seed)
     for i, t in enumerate(tasks, start=1):
         db.execute(
             "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation, served_at, topic, why) "
@@ -75,9 +77,12 @@ def ensure_day(user_id, day=None):
     day = day or today()
     with _lock:
         user = ensure_user_row(user_id)
-        existing = db.query(
-            "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
-        )
+        existing = [
+            l for l in db.query(
+                "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
+            )
+            if l["kind"] != PRACTICE_KIND
+        ]
         if not existing:
             if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
                 db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
@@ -93,9 +98,12 @@ def ensure_day(user_id, day=None):
         if not mission:
             lvl = max(1, min(generators.MAX_LEVEL, max(int(user["next_warmup"]), int(user["next_equation"]))))
             _create_lesson(user_id, day, MISSION_KIND, lvl, int.from_bytes(secrets.token_bytes(8), "big"))
-        return db.query(
-            "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
-        )
+        return [
+            l for l in db.query(
+                "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
+            )
+            if l["kind"] != PRACTICE_KIND
+        ]
 
 
 def lesson_tasks(lesson_id, reveal_answers=False):
@@ -147,7 +155,69 @@ def daily_state(user_id, day=None):
         "best_streak": user["best_streak"],
         "lessons": [public_lesson(l) for l in lessons],
         "day_complete": bool(db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user_id, day))["completed"]),
+        "practice": _practice_state(user_id, day),
     }
+
+
+def _practice_state(user_id, day=None):
+    day = day or today()
+    rows = db.query(
+        "SELECT * FROM lessons WHERE user_id=? AND day=? AND kind=? ORDER BY created_at DESC, rowid DESC",
+        (user_id, day, PRACTICE_KIND),
+    )
+    if not rows:
+        return None
+    chosen = next((r for r in rows if r["status"] == "open"), rows[0])
+    return public_lesson(chosen)
+
+
+# kind rotation for bonus practice tasks: weak topic first, else round-robin
+_TOPIC_KIND = {
+    "arithmetic": "warmup", "fractions": "warmup", "percentages": "warmup",
+    "linear": "equation",
+    "quadratic": "challenge", "systems": "challenge", "sequences": "challenge", "word": "challenge",
+}
+
+
+def practice_new(user_id):
+    """Create one fresh bonus task (issue: practice on demand).
+
+    Practice lessons never count for day completion/streak and give no XP
+    (they only add learning + accuracy stats + mistake-notebook entries).
+    Picks a task from the user's weakest topic if there is data, else rotates
+    warmup -> equation -> challenge.
+    """
+    with _lock:
+        user = ensure_user_row(user_id)
+        day = today()
+        if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
+            db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
+        # close any previous open practice lesson of the day (one active practice task at a time)
+        db.execute(
+            "UPDATE lessons SET status='discarded' WHERE user_id=? AND kind=? AND status='open'",
+            (user_id, PRACTICE_KIND),
+        )
+        done_today = db.one(
+            "SELECT COUNT(*) AS c FROM lessons WHERE user_id=? AND day=? AND kind=?", (user_id, day, PRACTICE_KIND)
+        )["c"]
+        kind = None
+        try:
+            from . import topics
+            weak = topics.weakest(user_id, 1)
+            if weak:
+                kind = _TOPIC_KIND.get(weak[0])
+        except Exception:  # noqa: BLE001 - topics optional
+            kind = None
+        if not kind:
+            kind = ("warmup", "equation", "challenge")[int(done_today) % 3]
+        lvl = max(1, min(generators.MAX_LEVEL, int(user[_next_col(kind)])))
+        if kind == "challenge":
+            lvl = max(1, min(generators.MAX_LEVEL, max(int(user["next_warmup"]), int(user["next_equation"])) + 1))
+        seed = int.from_bytes(secrets.token_bytes(8), "big")
+        tasks = generators.generate_lesson(kind, lvl, seed)
+        task = tasks[0]
+        lesson = _create_lesson(user_id, day, PRACTICE_KIND, lvl, seed, tasks_override=[task])
+        return public_lesson(lesson)
 
 
 def next_open_task(lesson_id):
@@ -212,7 +282,7 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         # issue #16: answering a task unlocks its formula cheat-sheet card
         formulas.unlock_for_task(user_id, task, now=now_ts)
         # issue #9: wrong answers land in the mistake notebook (missions excluded)
-        if not ok and lesson["kind"] in LESSON_KINDS:
+        if not ok and lesson["kind"] in LESSON_KINDS + (PRACTICE_KIND,):
             try:
                 from . import mistakes as mistakes_mod
                 mistakes_mod.record(
@@ -627,8 +697,17 @@ def leaderboard(user_id, scope="global", fetch_peers=True):
                 "server_id": node["id"],
                 "self": True,
             })
-    for peer in list_friends() if (fetch_peers and scope in ("global", "friends")) else []:
-        data = fetch_peer_export(peer)
+    peers = list_friends() if (fetch_peers and scope in ("global", "friends")) else []
+    exports = []
+    if peers:
+        # peers are cached (stale-while-revalidate); fetch any cold cache in parallel
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(8, len(peers))) as pool:
+                exports = list(pool.map(fetch_peer_export, peers))
+        except Exception:  # noqa: BLE001 - fall back to sequential
+            exports = [fetch_peer_export(p) for p in peers]
+    for peer, data in zip(peers, exports):
         if not data:
             continue
         node_info = data.get("node") if isinstance(data.get("node"), dict) else {}
@@ -696,11 +775,15 @@ def weekly_summary(user_id, days=7):
     }
 
 
-def _peer_get(peer):
+_peer_refresh_lock = threading.Lock()
+_peer_refreshing = set()
+
+
+def _peer_get(peer, timeout=1.5):
     import urllib.request
 
     req = urllib.request.Request(peer["url"] + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
-    with urllib.request.urlopen(req, timeout=2.5) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(512 * 1024)
     data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
@@ -708,30 +791,80 @@ def _peer_get(peer):
     return data
 
 
-def fetch_peer_export(peer, cache_seconds=60):
-    """Fetch + cache a peer's export in the local meta table."""
-    key = "peer_cache:" + peer["url"]
-    cached = db.get_meta(key)
-    if cached:
-        try:
-            data = json.loads(cached)
-            if data.get("_cached_at", 0) + cache_seconds > db.now():
-                if data.get("_error"):
-                    return None  # negative cache: don't hit a dead peer on every request
-                return data.get("export")
-        except ValueError:
-            pass
-    try:
-        data = _peer_get(peer)
-    except Exception as exc:  # noqa: BLE001 - PoC: report error, keep playing
-        db.execute("UPDATE peers SET last_error=? WHERE url=?", (str(exc)[:200], peer["url"]))
-        db.set_meta(key, json.dumps({"_error": True, "_cached_at": db.now()}))
-        return None
+def _peer_cache_key(peer):
+    return "peer_cache:" + peer["url"]
+
+
+def _store_peer_export(peer, data):
     db.execute(
         "UPDATE peers SET last_seen=?, last_error=NULL, node_id=? WHERE url=?",
         (db.now(), data.get("node", {}).get("id"), peer["url"]),
     )
-    db.set_meta(key, json.dumps({"export": data, "_cached_at": db.now()}))
+    db.set_meta(_peer_cache_key(peer), json.dumps({"export": data, "_cached_at": db.now()}))
+
+
+def _store_peer_error(peer, exc):
+    db.execute("UPDATE peers SET last_error=? WHERE url=?", (str(exc)[:200], peer["url"]))
+    db.set_meta(_peer_cache_key(peer), json.dumps({"_error": True, "_cached_at": db.now()}))
+
+
+def _refresh_peer_background(peer, timeout=1.5):
+    """Refresh one peer's export off the request path (deduplicated per URL)."""
+    key = peer["url"]
+    with _peer_refresh_lock:
+        if key in _peer_refreshing:
+            return
+        _peer_refreshing.add(key)
+
+    def run():
+        try:
+            _store_peer_export(peer, _peer_get(peer, timeout=timeout))
+        except Exception as exc:  # noqa: BLE001 - a dead peer stays a cache entry
+            _store_peer_error(peer, exc)
+        finally:
+            with _peer_refresh_lock:
+                _peer_refreshing.discard(key)
+
+    threading.Thread(target=run, daemon=True, name="mq-peer-refresh").start()
+
+
+def _cache_seconds(cache_seconds=None):
+    if cache_seconds is not None:
+        return int(cache_seconds)
+    try:
+        return max(30, int(os.environ.get("MATHQUEST_PEER_CACHE_SECONDS", "300")))
+    except ValueError:
+        return 300
+
+
+def fetch_peer_export(peer, cache_seconds=None):
+    """Return a peer's export, stale-while-revalidate.
+
+    Fresh cache -> return it. Stale cache -> return the stale export immediately and
+    refresh in the background, so one slow or dead peer never blocks a request once
+    it has been fetched. No cache at all -> one blocking fetch with a short timeout.
+    """
+    cache_seconds = _cache_seconds(cache_seconds)
+    key = _peer_cache_key(peer)
+    cached = db.get_meta(key)
+    if cached:
+        try:
+            entry = json.loads(cached)
+        except ValueError:
+            entry = None
+        if isinstance(entry, dict):
+            fresh = entry.get("_cached_at", 0) + cache_seconds > db.now()
+            if not fresh:
+                _refresh_peer_background(peer)
+            if entry.get("_error"):
+                return None
+            return entry.get("export")
+    try:
+        data = _peer_get(peer)
+    except Exception as exc:  # noqa: BLE001 - report error, keep playing
+        _store_peer_error(peer, exc)
+        return None
+    _store_peer_export(peer, data)
     return data
 
 

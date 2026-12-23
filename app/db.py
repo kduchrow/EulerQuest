@@ -240,6 +240,14 @@ def _migrate(conn):
         conn.execute("ALTER TABLE users ADD COLUMN euler_accessory TEXT")
     if "blitz_best" not in ucols:
         conn.execute("ALTER TABLE users ADD COLUMN blitz_best INTEGER NOT NULL DEFAULT 0")
+    # verification retry bookkeeping (pending receipts, 30-min retry, 64-attempt cap)
+    rcols = {r["name"] for r in conn.execute("PRAGMA table_info(receipts)").fetchall()}
+    if "verify_attempts" not in rcols:
+        conn.execute("ALTER TABLE receipts ADD COLUMN verify_attempts INTEGER NOT NULL DEFAULT 0")
+    if "last_verify_at" not in rcols:
+        conn.execute("ALTER TABLE receipts ADD COLUMN last_verify_at INTEGER")
+    if "verify_error" not in rcols:
+        conn.execute("ALTER TABLE receipts ADD COLUMN verify_error TEXT")
     # module-owned tables (mistakes, achievements, blitz, duels, formulas, ...)
     _ensure_module_schemas()
     # issue #8 backfill: existing tasks without why/topic get the default by kind

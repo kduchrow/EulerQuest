@@ -5,7 +5,7 @@ from . import blitz, db, duels, engine, formulas, generators, mistakes, topics, 
 
 LESSON_NO = {"1": "warmup", "2": "equation", "3": "challenge", "4": "mission"}
 NO_OF_KIND = {v: k for k, v in LESSON_NO.items()}
-KIND_ICON = {"warmup": "🧠", "equation": "✏️", "challenge": "🔥", "mission": "🚀"}
+KIND_ICON = {"warmup": "🧠", "equation": "✏️", "challenge": "🔥", "mission": "🚀", "practice": "✏️"}
 HELP = (
     "Befehle:\n"
     "!heute – heutige 3 Einheiten zeigen\n"
@@ -13,6 +13,7 @@ HELP = (
     "!2 <antwort> – Gleichung beantworten\n"
     "!3 <antwort> – Herausforderung beantworten\n"
     "!4 <antwort> – Tagesmission beantworten\n"
+    "!extra – zusätzliche Übungsaufgabe (Bonus, keine Punkte)\n"
     "<antwort> – ohne Präfix: beantwortet die nächste offene Aufgabe\n"
     "!leicht / !ok / !schwer – Feedback zur letzten Einheit\n"
     "!erklärung – Rechenweg der letzten Aufgabe\n"
@@ -143,6 +144,8 @@ def _answer_lesson(user, lesson, answer):
             parts.append(f"War {lesson['label']} zu leicht, genau richtig oder zu schwer? → !leicht / !ok / !schwer")
         elif lesson["kind"] == "mission" and res.get("outcome"):
             parts.append(res["outcome"])
+        elif lesson["kind"] == "practice":
+            parts.append("✏️ Übungsaufgabe geschafft. Noch eine? → !extra")
         else:
             parts.append("Diese Einheit war absichtlich über deinem Level. Respekt, dass du's probiert hast.")
         return "\n".join(parts), True
@@ -261,6 +264,16 @@ def handle_chat(user, text):
                     + (" – gemeistert! 🎉" if res["cleared"] else f", nächste Wiederholung in {max(1, round((res['due_at'] - db.now()) / 86400))} Tagen"))
         return f"❌ Noch nicht. Richtig wäre: {res['expected']}\n{res['explanation']}"
 
+    if low in ("!extra", "!üben", "!ueben", "!practice", "!mehr", "!bonus"):
+        prac = state.get("practice")
+        if prac and prac["status"] == "open":
+            t = next((x for x in prac["tasks"] if not x["answered"]), None)
+            if t:
+                return f"✏️ Übungsaufgabe (zähl nicht für Streak/Punkte):\n{t['prompt']}\n\nAntworte direkt – oder !extra für eine neue Aufgabe."
+        prac = engine.practice_new(user["id"])
+        t = prac["tasks"][0]
+        return f"✏️ Neue Übungsaufgabe (zähl nicht für Streak/Punkte):\n{t['prompt']}\n\nAntworte direkt."
+
     if low in ("!skills", "!themen", "!topics"):
         rows = topics.chat_summary(user["id"])
         if not rows:
@@ -335,13 +348,24 @@ def handle_chat(user, text):
         reply, _ = _answer_lesson(user, lesson, rest)
         return reply
 
+    # plain answer -> an open practice task takes priority (the user asked for it via !extra)
+    prac = state.get("practice")
+    if prac and prac["status"] == "open" and _next_task(prac):
+        reply, _ = _answer_lesson(user, prac, text)
+        return reply
+
     # plain answer -> next open lesson in order warmup, equation, challenge
     for kind in ("warmup", "equation", "challenge"):
         lesson = _open_lesson_for_kind(state, kind)
         if lesson["status"] != "done" and _next_task(lesson):
             reply, _ = _answer_lesson(user, lesson, text)
             return reply
-    return "Alles für heute erledigt! 🎉 Morgen gibt's neue Aufgaben.\n" + _status_footer(user["id"])
+    prac = state.get("practice")
+    if prac and prac["status"] == "open" and _next_task(prac):
+        reply, _ = _answer_lesson(user, prac, text)
+        return reply
+    return ("Alles für heute erledigt! 🎉 Morgen gibt's neue Aufgaben. Wenn du noch üben willst: !extra\n"
+            + _status_footer(user["id"]))
 
 
 _ANSWER_CHARS = re.compile(r"^[0-9\s,.;:=+\-*/()\[\]²³√πxy]*$")

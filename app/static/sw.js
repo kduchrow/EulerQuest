@@ -1,5 +1,5 @@
 // Minimal service worker: network-first, cached shell as offline fallback.
-const CACHE = "mathquest-shell-v2";
+const CACHE = "mathquest-shell-v3";
 const SHELL = [
   "/",
   "/static/euler.svg",

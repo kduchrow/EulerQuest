@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, ledger, ma
                mistakes, ops, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.7.0"
+SERVER_VERSION = "0.8.0"
 
 
 class _RateLimiter:
@@ -147,6 +147,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        if content_type.startswith("text/html"):
+            self.send_header("Cache-Control", "no-cache")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
         self.send_header(
             "Content-Security-Policy",
@@ -336,6 +338,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"audit": ops.audit_list(100)})
+            if path == "/api/v1/admin/verify-status":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, ledger.admin_verify_status())
+            if path == "/api/v1/admin/verify-pending":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                res = ledger.admin_verify_pending()
+                ops.audit(user, "verify.admin_push", f"reset={res['reset']}")
+                return self._send(200, res)
             if path == "/api/v1/admin/federation":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):
@@ -370,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/v1/bridge/weekly": ("bridge-weekly", 120),
                 "/api/v1/bridge/reminder": ("bridge-reminder", 120),
                 "/api/v1/blitz/start": ("blitz-start", 30),
+                "/api/v1/practice": ("practice", 60),
                 "/api/v1/blitz/answer": ("blitz-answer", 300),
                 "/api/v1/chat": ("chat", 240),
                 "/api/v1/answer": ("answer", 600),
@@ -398,6 +413,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 ops.audit(user, "account.password", "")
                 return self._send(200, {"changed": True})
+            if path == "/api/v1/practice":
+                user = _user_from_request(self)
+                return self._send(200, {"practice": engine.practice_new(user["id"])})
             if path == "/api/v1/answer":
                 user = _user_from_request(self)
                 lesson_id = _id(body.get("lesson_id"), "lesson_id")
@@ -586,6 +604,7 @@ def serve(port=None):
     port = int(port or os.environ.get("MATHQUEST_PORT", "8488"))
     db.init_db()
     ops.start_auto_backup()
+    ledger.start_retry_loop()
     httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"MathQuest {SERVER_VERSION} läuft auf http://0.0.0.0:{port}")
     httpd.serve_forever()
