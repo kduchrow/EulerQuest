@@ -147,6 +147,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        if content_type.startswith("text/html"):
+            self.send_header("Cache-Control", "no-cache")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
         self.send_header(
             "Content-Security-Policy",
