@@ -159,8 +159,10 @@ def evaluate(receipt, evidence):
         errors.append(f"XP {receipt_xp} != nachgerechnet {expected}")
     body = {k: receipt.get(k) for k in ("id", "username", "day", "scope", "engine_version", "xp", "created_at")}
     want_hash = receipt_hash(receipt.get("prev_hash", GENESIS), body, evidence)
-    if receipt.get("hash") and receipt.get("hash") != want_hash:
-        errors.append("Beleg-Hash passt nicht zu Inhalt + Vorgänger-Hash")
+    got_hash = str(receipt.get("hash") or "")
+    if not got_hash or got_hash != want_hash:
+        # an omitted hash used to skip the check entirely, which let anyone mint "valid" receipts
+        errors.append("Beleg-Hash fehlt oder passt nicht zu Inhalt + Vorgänger-Hash")
     return {"valid": not errors, "expected_xp": expected, "errors": errors}
 
 
@@ -347,8 +349,21 @@ CREDIT_DAILY_CAP = 20
 
 
 def credits_summary():
-    rows = db.query("SELECT day, COUNT(DISTINCT receipt_id) AS c FROM attested GROUP BY day")
-    credits = sum(min(int(r["c"]), CREDIT_DAILY_CAP) for r in rows)
+    """Witness credits per local day (capped).
+
+    Group by the local date the attestation was *received*, not by the receipt's
+    ``day`` field: that field is chosen by whoever posts the receipt.
+    """
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))
+    rows = db.query("SELECT receipt_id, created_at FROM attested")
+    per_day = {}
+    for r in rows:
+        local_day = _dt.datetime.fromtimestamp(int(r["created_at"] or 0), tz).strftime("%Y-%m-%d")
+        per_day.setdefault(local_day, set()).add(r["receipt_id"])
+    credits = sum(min(len(ids), CREDIT_DAILY_CAP) for ids in per_day.values())
     total = db.one("SELECT COUNT(*) AS n FROM attested")["n"]
     last = db.one("SELECT MAX(created_at) AS t FROM attested")["t"]
     day_ago = db.now() - 86400

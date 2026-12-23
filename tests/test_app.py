@@ -792,6 +792,31 @@ class GeneratorL10Tests(unittest.TestCase):
         self.assertEqual(max(generators.LEVELS), 10)
 
 
+class ReceiptHashTests(unittest.TestCase):
+    def test_receipt_without_hash_is_invalid(self):
+        db.init_db()
+        receipt = {"id": "r_x", "username": "u", "day": "2026-01-01", "scope": "warmup",
+                   "engine_version": 1, "xp": 15, "created_at": 1}
+        evidence = {"engine_version": 1, "day": "2026-01-01", "tasks": [
+            {"seq": 1, "lesson": "warmup", "level": 5, "kind": "int", "meta": {}, "expected": "27",
+             "given": "27", "correct": True, "attempted": True, "elapsed_ms": 0}]}
+        res = ledger.evaluate(receipt, evidence)
+        self.assertFalse(res["valid"])
+        self.assertTrue(any("Hash" in e for e in res["errors"]), res)
+
+    def test_credits_cap_uses_received_local_day_not_receipt_day(self):
+        db.init_db()
+        before = ledger.credits_summary()["credits"]
+        tag = uuid.uuid4().hex[:8]
+        old_ts = db.now() - 86400 * (500 + (uuid.uuid4().int % 2000))
+        for i in range(ledger.CREDIT_DAILY_CAP + 5):
+            db.execute(
+                "INSERT OR IGNORE INTO attested(receipt_id, node_url, username, day, xp, hash, created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                ("cap-%s-%d" % (tag, i), "http://x", "u", "2020-01-01", 1, "h", old_ts),
+            )
+        after = ledger.credits_summary()["credits"]
+        self.assertEqual(after - before, ledger.CREDIT_DAILY_CAP)
 class QueryTokenTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -818,6 +843,8 @@ class QueryTokenTests(unittest.TestCase):
         r2.add_header("Authorization", "Bearer " + tok)
         with urllib.request.urlopen(r2, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
+
+
 class AdminNameTests(unittest.TestCase):
     def test_registration_cannot_claim_configured_admin_name(self):
         db.init_db()
@@ -837,6 +864,8 @@ class AdminNameTests(unittest.TestCase):
         finally:
             os.environ.pop("MATHQUEST_ADMIN_USERS", None)
             os.environ.pop("MATHQUEST_ADMIN_BOOTSTRAP", None)
+
+
 class StreakCheatTests(unittest.TestCase):
     def setUp(self):
         db.init_db()
