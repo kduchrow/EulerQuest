@@ -13,6 +13,33 @@ from fractions import Fraction
 MIN_LEVEL, MAX_LEVEL = 1, 10
 LEVELS = tuple(range(MIN_LEVEL, MAX_LEVEL + 1))
 
+# Issue #8: every task carries a short practical-use line ("why") and a topic tag
+# (used by the skill map #10 and the percent achievement #11).
+WHY = {
+    "arithmetic": "Kopfrechnen für den Alltag: Einkauf, Rabatte, Zeiten, Kochen.",
+    "fractions": "Brüche und Dezimalzahlen: Rezepte, Maßangaben, Verhältnisse.",
+    "percentages": "Prozente im Angebot, Zinsrechnung, Mehrwertsteuer, Stromkosten.",
+    "linear": "Lineare Gleichungen: Strom-, Wasser- und Handyverträge durchrechnen.",
+    "quadratic": "Quadratische Gleichungen: Bremswege, Wurf- und Flugbahnen, Flächen.",
+    "systems": "Gleichungssysteme: Preise und Mengen vergleichen, Mischaufgaben.",
+    "sequences": "Folgen und Wachstum: Zinsen, Sparpläne, Bevölkerung.",
+    "word": "Sachaufgaben: Text in eine Rechnung übersetzen – Alltag und Beruf.",
+    "applied": "Anwendungen: hier entscheidet die Rechnung über das Ergebnis.",
+}
+WHY_FALLBACK = "Kopfrechnen für den Alltag."
+
+# Formula card keys per challenge family (issue #16, app/formulas.py owns the cards).
+FORMULA_KEYS = {
+    "_challenge_quadratic": "quadformel",
+    "_quad_hard": "quadformel",
+    "_challenge_system": "einsetzen",
+    "_system_hard": "einsetzen",
+    "_challenge_word": "prozent",
+    "_challenge_sequence": "folge",
+    "_seq_hard": "folge",
+    "_challenge_percent_back": "prozent",
+}
+
 # ---------------------------------------------------------------- helpers
 
 
@@ -671,6 +698,18 @@ def _system_hard(rng):
     return _challenge_system(rng, hard=True)
 
 
+CHALLENGE_TOPIC = {
+    "_challenge_quadratic": "quadratic",
+    "_quad_hard": "quadratic",
+    "_challenge_system": "systems",
+    "_system_hard": "systems",
+    "_challenge_word": "word",
+    "_challenge_sequence": "sequences",
+    "_seq_hard": "sequences",
+    "_challenge_percent_back": "percentages",
+}
+
+
 def gen_challenge(level, rng):
     families = {
         1: [_challenge_sequence, _challenge_word, _challenge_quadratic],
@@ -685,7 +724,15 @@ def gen_challenge(level, rng):
         10: [_quad_hard, _system_hard, _seq_hard],
     }
     pool = families.get(int(level), families[2])
-    return [rng.choice(pool)(rng)]
+    fn = rng.choice(pool)
+    task = fn(rng)
+    topic = CHALLENGE_TOPIC.get(fn.__name__, "word")
+    task["topic"] = topic
+    task["why"] = WHY.get(topic, WHY_FALLBACK)
+    card = FORMULA_KEYS.get(fn.__name__)
+    if card:
+        task.setdefault("meta", {})["formula"] = card
+    return [task]
 
 
 # ---------------------------------------------------------------- dispatcher
@@ -695,9 +742,20 @@ def generate_lesson(kind, level, seed):
     rng = random.Random(seed)
     level = max(MIN_LEVEL, min(MAX_LEVEL, int(level)))
     if kind == "warmup":
-        return gen_warmup(level, rng, 5)
-    if kind == "equation":
-        return gen_equation(level, rng, 3)
-    if kind == "challenge":
-        return gen_challenge(level, rng)
-    raise ValueError(f"unbekannter Lesson-Typ: {kind}")
+        tasks = gen_warmup(level, rng, 5)
+    elif kind == "equation":
+        tasks = gen_equation(level, rng, 3)
+    elif kind == "challenge":
+        tasks = gen_challenge(level, rng)
+    elif kind == "mission":
+        from . import missions
+        tasks = [missions.generate_mission(level, seed)]
+    else:
+        raise ValueError(f"unbekannter Lesson-Typ: {kind}")
+    # issue #8: never leave a task without topic/why (missions set their own)
+    default_topic = "linear" if kind == "equation" else "arithmetic"
+    for t in tasks:
+        t.setdefault("topic", default_topic)
+        if not t.get("why"):
+            t["why"] = WHY.get(t["topic"], WHY_FALLBACK)
+    return tasks

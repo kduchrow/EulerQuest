@@ -24,9 +24,9 @@ from fractions import Fraction  # noqa: F401  (kept for symmetry with generators
 
 ENGINE_VERSION = 1
 
-KIND_BASE = {"warmup": 2, "equation": 4, "challenge": 10}
+KIND_BASE = {"warmup": 2, "equation": 4, "challenge": 10, "mission": 10}
 CHALLENGE_CORRECT_FACTOR = 20
-TIME_TARGET_S = {"warmup": 15, "equation": 40, "challenge": 180}
+TIME_TARGET_S = {"warmup": 15, "equation": 40, "challenge": 180, "mission": 180}
 MIN_LEVEL, MAX_LEVEL = 1, 5
 
 
@@ -53,7 +53,7 @@ def task_xp(kind, level, correct, attempted=True, elapsed_ms=None):
     """XP for one task. ``attempted`` means the user submitted an answer."""
     level = _level(level)
     base = KIND_BASE.get(kind, 0) * level
-    if kind == "challenge":
+    if kind in ("challenge", "mission"):
         xp = base if attempted else 0
         if correct:
             xp += CHALLENGE_CORRECT_FACTOR * level
@@ -70,11 +70,11 @@ def breakdown(kind, level, correct, attempted=True, elapsed_ms=None):
     base = KIND_BASE.get(kind, 0) * level
     xp = task_xp(kind, level, correct, attempted, elapsed_ms)
     bonus = time_bonus(kind, level, correct, elapsed_ms)
-    challenge_bonus = CHALLENGE_CORRECT_FACTOR * level if (kind == "challenge" and correct) else 0
+    challenge_bonus = CHALLENGE_CORRECT_FACTOR * level if (kind in ("challenge", "mission") and correct) else 0
     return {
         "kind": kind,
         "level": level,
-        "base": base if (correct or kind == "challenge") else 0,
+        "base": base if (correct or kind in ("challenge", "mission")) else 0,
         "correct_bonus": challenge_bonus,
         "time_bonus": bonus,
         "xp": xp,

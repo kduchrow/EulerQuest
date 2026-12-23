@@ -412,6 +412,64 @@ Deleted or soft-deleted accounts can no longer log in and their API keys stop wo
 - **Per-kind stats**: `/api/v1/me` now includes `by_kind`
   (`answered/correct/accuracy/avg_seconds`) and `freeze_available`.
 
+## Learning features & gamification (issues #7-#19)
+
+Every task now carries a topic tag and a short practical-use line (`why`), shown in the web UI,
+in the chat explanation (`Wofür du das brauchst: …`) and in `!erklärung` (#8). The daily state
+contains a fourth, optional **mission** unit (`kind: mission`, generated from a real-world
+scenario with an outcome text + SVG card); it never counts for day completion or the streak (#7).
+Three consecutive mission days of one arc award a mission certificate (#18). Wrong answers
+(end of a lesson, never the retry) land in a spaced-repetition **mistake notebook** (#9) with
+Leitner boxes 2/7/30 days (`!fehler`, `GET/POST /api/v1/mistakes`). A topic **skill map** (#10)
+aggregates accuracy + recency per topic (`GET /api/v1/topics`, `!skills`). **Trophies** (#11)
+are awarded once per account (`achievements` table, Euler accessories in the profile), a 60 s
+**Blitz** sprint has its own best score and leaderboard (`POST /api/v1/blitz/start|answer`,
+`!blitz`), a weekly **duel** compares points with a friend server player
+(`POST /api/v1/duels`, `/api/v1/duels/respond`), **formula cards** unlock from task answers
+(`GET /api/v1/formulas`, `!formeln`) and the **history** endpoint feeds a 12-week heatmap
+(`GET /api/v1/stats/history?days=84`). A conditional 18:00 reminder is served by
+`POST /api/v1/bridge/reminder` (`scripts/mathquest_reminder.py`, opt-out via `!reminder off`).
+
+Federation trust v2 (#19): confirmations are weighted by the validator's verifiable witness
+credits (`CREDIT_DAILY_CAP`), receipts with `xp >= 200` need at least
+`MATHQUEST_MIN_VALIDATORS_HIGH` (default 2) distinct validators, and every lesson's task set is
+committed to `precommits` before the first answer — the receipt carries the `precommit` hash and
+peers reject a receipt whose evidence does not match it.
+
+### Outbound webhook (#13)
+
+Set `MATHQUEST_WEBHOOK_URL` (and optionally `MATHQUEST_WEBHOOK_SECRET` for an HMAC-SHA256
+`X-MathQuest-Signature` header). Events: `day_completed`, `mission_completed`,
+`streak_milestone` (7/30/100), `achievement`; payload `{event, username, points, streak, day,
+details}`. Delivery is asynchronous with 3 retries — a dead receiver never affects answering.
+
+Point `MATHQUEST_WEBHOOK_URL` at a Home Assistant webhook trigger
+(`http://<ha-host>:8123/api/webhook/mathquest_events`). Example (`configuration.yaml`):
+
+```yaml
+automation:
+  - alias: "MathQuest day completed"
+    trigger:
+      - platform: webhook
+        webhook_id: mathquest_events
+        allowed_methods: [POST]
+        local_only: true
+    condition:
+      - condition: template
+        value_template: "{{ trigger.json.event == 'day_completed' }}"
+    action:
+      - action: light.turn_on
+        target:
+          entity_id: light.homeoffice
+        data:
+          color_name: green
+          flash: short
+      - action: tts.speak
+        data:
+          media_entity_id: media_player.home
+          message: "Tag geschafft, {{ trigger.json.username }}! Streak {{ trigger.json.streak }}."
+```
+
 ## Known PoC limits
 
 - No email / password-reset-by-mail (admins can set a new password in the admin card)

@@ -1,23 +1,30 @@
 """Chat command handling shared by the Matrix bot and the web UI."""
 import re
 
-from . import db, engine, generators, wolfram
+from . import blitz, db, duels, engine, formulas, generators, mistakes, topics, trophies, wolfram
 
-LESSON_NO = {"1": "warmup", "2": "equation", "3": "challenge"}
+LESSON_NO = {"1": "warmup", "2": "equation", "3": "challenge", "4": "mission"}
 NO_OF_KIND = {v: k for k, v in LESSON_NO.items()}
-KIND_ICON = {"warmup": "🧠", "equation": "✏️", "challenge": "🔥"}
+KIND_ICON = {"warmup": "🧠", "equation": "✏️", "challenge": "🔥", "mission": "🚀"}
 HELP = (
     "Befehle:\n"
     "!heute – heutige 3 Einheiten zeigen\n"
     "!1 <antwort> – Aufwärmen beantworten\n"
     "!2 <antwort> – Gleichung beantworten\n"
     "!3 <antwort> – Herausforderung beantworten\n"
+    "!4 <antwort> – Tagesmission beantworten\n"
     "<antwort> – ohne Präfix: beantwortet die nächste offene Aufgabe\n"
     "!leicht / !ok / !schwer – Feedback zur letzten Einheit\n"
     "!erklärung – Rechenweg der letzten Aufgabe\n"
     "!me – Punkte, Streak, Level, Quote\n"
     "!weekly – Wochenrückblick\n"
-    "!highscore – Bestenliste (global) · !highscore freunde · !highscore lokal"
+    "!highscore – Bestenliste (global) · !highscore freunde · !highscore lokal\n"
+    "!fehler [antwort] – fällige Fehler anzeigen/beantworten\n"
+    "!skills – Themenkarte (was sitzt, was nicht)\n"
+    "!trophäen – Abzeichen und Euler-Zubehör\n"
+    "!blitz [antwort] – 60-Sekunden-Rechentraining\n"
+    "!formeln – freigeschaltete Formel-Spickzettel\n"
+    "!reminder on|off – Abend-Erinnerung an/aus"
 )
 
 
@@ -101,6 +108,8 @@ def _answer_lesson(user, lesson, answer):
         parts.append("")
         parts.append("🦉 Euler erklärt:")
         parts.append(res.get("explanation") or task["explanation"] or "")
+        if res.get("why"):
+            parts.append(f"Wofür du das brauchst: {res['why']}")
         parts.append("")
         parts.append("Nächster Versuch:")
         parts.append(task["prompt"])
@@ -117,6 +126,8 @@ def _answer_lesson(user, lesson, answer):
             parts.append("")
             parts.append("🦉 Euler erklärt:")
             parts.append(exp)
+        if res.get("why"):
+            parts.append(f"Wofür du das brauchst: {res['why']}")
         if wolfram.enabled():
             extra = wolfram.verify(task)
             if extra:
@@ -130,6 +141,8 @@ def _answer_lesson(user, lesson, answer):
             parts.append("❄️ Streak-Freeze eingesetzt – dein Streak ist gerettet (1× pro Monat).")
         if lesson["kind"] in ("warmup", "equation"):
             parts.append(f"War {lesson['label']} zu leicht, genau richtig oder zu schwer? → !leicht / !ok / !schwer")
+        elif lesson["kind"] == "mission" and res.get("outcome"):
+            parts.append(res["outcome"])
         else:
             parts.append("Diese Einheit war absichtlich über deinem Level. Respekt, dass du's probiert hast.")
         return "\n".join(parts), True
@@ -220,7 +233,94 @@ def handle_chat(user, text):
         )
         if not task:
             return "Noch keine Aufgabe gelöst."
-        return f"Aufgabe: {task['prompt']}\nAntwort: {task['answer']}\n\n{task['explanation'] or 'Für diese Aufgabe gibt es keinen hinterlegten Rechenweg.'}"
+        why = task.get("why") or generators.WHY.get(task.get("topic") or "", generators.WHY_FALLBACK)
+        return (
+            f"Aufgabe: {task['prompt']}\nAntwort: {task['answer']}\n\n"
+            f"{task['explanation'] or 'Für diese Aufgabe gibt es keinen hinterlegten Rechenweg.'}\n"
+            f"Wofür du das brauchst: {why}"
+        )
+
+    if low.startswith("!fehler") or low.startswith("!mistakes"):
+        parts = text.split(None, 1)
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        due = mistakes.due(user["id"])
+        if not rest:
+            if not due:
+                return "📕 Keine fälligen Fehler – alles wiederholt. Stark!"
+            lines = [f"📕 {len(due)} Fehler warten auf Wiederholung:"]
+            for m in due[:5]:
+                lines.append(f"• {m['prompt']}")
+            lines.append("")
+            lines.append("Antworte mit: !fehler <lösung> (für die erste fällige Aufgabe)")
+            return "\n".join(lines)
+        if not due:
+            return "📕 Nichts fällig."
+        res = mistakes.answer(user["id"], due[0]["id"], rest)
+        if res["correct"]:
+            return (f"✅ Richtig! Fehler-Box {res['box']}"
+                    + (" – gemeistert! 🎉" if res["cleared"] else f", nächste Wiederholung in {max(1, round((res['due_at'] - db.now()) / 86400))} Tagen"))
+        return f"❌ Noch nicht. Richtig wäre: {res['expected']}\n{res['explanation']}"
+
+    if low in ("!skills", "!themen", "!topics"):
+        rows = topics.chat_summary(user["id"])
+        if not rows:
+            return "📊 Noch keine Daten für die Themenkarte – beantworte ein paar Aufgaben."
+        weak = topics.weakest(user["id"])
+        out = ["📊 Deine Themenkarte:", *rows]
+        if weak:
+            out.append("")
+            out.append("Schwächen üben: " + ", ".join(topics.LABELS.get(t, t) for t in weak))
+        return "\n".join(out)
+
+    if low in ("!trophäen", "!trophies", "!abzeichen"):
+        earned = trophies.list_for_user(user["id"])
+        acc = trophies.accessory_for(user["id"])
+        if not earned:
+            return "🏆 Noch keine Abzeichen – der erste geschaffte Tag bringt die erste Flamme."
+        out = ["🏆 Abzeichen:"]
+        for a in earned:
+            out.append(f"• {a['title']} – {a['description']}")
+        if acc:
+            out.append(f"Euler-Zubehör: {acc}")
+        return "\n".join(out)
+
+    if low.startswith("!blitz"):
+        parts = text.split(None, 1)
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        active = blitz.active(user["id"])
+        if not active:
+            if rest:
+                return "Kein laufender Blitz. Starte mit !blitz"
+            rnd = blitz.start(user["id"], engine.ensure_user_row(user["id"])["level_warmup"])
+            return f"⚡ Blitz! 60 Sekunden – so viele Aufgaben wie möglich.\n{rnd['task']['prompt']}\nAntworte mit: !blitz <lösung>"
+        if not rest:
+            return f"⚡ Blitz läuft – noch {int(active['deadline'] - db.now())} s, Punktestand {active['score']}."
+        res = blitz.answer(user["id"], active["id"], rest)
+        if res.get("ended"):
+            best = blitz.best(user["id"])
+            return f"⚡ Blitz vorbei! {res['score']} Punkte. Best: {best}"
+        nxt = res.get("next")
+        return f"{'✅' if res['correct'] else '❌'} {res['score']} Punkte · noch {res['remaining_seconds']} s\n{nxt['prompt'] if nxt else ''}"
+
+    if low in ("!formeln", "!formula", "!formulas"):
+        cards = formulas.unlocked_for_user(user["id"])
+        if not cards:
+            return "Noch keine Formel-Karten freigeschaltet – beantworte Aufgaben, dann sammeln sie sich an."
+        out = ["📐 Dein Spickzettel:"]
+        for c in cards:
+            out.append(f"{c['title']}: {c['formula']}\n   Beispiel: {c['example']}")
+        return "\n".join(out)
+
+    if low.startswith("!reminder"):
+        arg = low.split(None, 1)[1].strip() if len(low.split(None, 1)) > 1 else ""
+        if arg in ("off", "aus", "0"):
+            db.execute("UPDATE users SET notify_evening=0 WHERE id=?", (user["id"],))
+            return "Abend-Erinnerung ausgeschaltet."
+        if arg in ("on", "an", "1"):
+            db.execute("UPDATE users SET notify_evening=1 WHERE id=?", (user["id"],))
+            return "Abend-Erinnerung eingeschaltet."
+        cur = "an" if int(user.get("notify_evening", 1) or 0) else "aus"
+        return f"Abend-Erinnerung ist {cur}. Nutze: !reminder on / !reminder off"
 
     # explicit lesson number: "!1 42"
     if text.startswith("!") and text[1:2] in LESSON_NO:

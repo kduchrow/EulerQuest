@@ -55,10 +55,10 @@ class GameTests(unittest.TestCase):
 
     def test_daily_full_flow(self):
         state = engine.daily_state(self.user["id"])
-        self.assertEqual([l["kind"] for l in state["lessons"]], ["warmup", "equation", "challenge"])
+        self.assertEqual([l["kind"] for l in state["lessons"]], ["warmup", "equation", "challenge", "mission"])
 
-        # answer everything correctly
-        for lesson in state["lessons"]:
+        # answer the three core lessons correctly (the mission is optional)
+        for lesson in state["lessons"][:3]:
             for task in lesson["tasks"]:
                 row = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=?", (lesson["id"], task["seq"]))
                 res = engine.submit_answer(self.user["id"], lesson["id"], row["answer"])
@@ -67,7 +67,7 @@ class GameTests(unittest.TestCase):
         self.assertEqual(user["streak"], 1)
         # warmup L2: 5*(4+2)=30, equation L2: 3*(8+2)=30, challenge L3 (base+1): 30+60+3=93
         self.assertEqual(user["points"], 153)
-        self.assertEqual([l["level"] for l in state["lessons"]], [2, 2, 3])
+        self.assertEqual([l["level"] for l in state["lessons"][:3]], [2, 2, 3])
         self.assertTrue(db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (self.user["id"], engine.today()))["completed"])
 
         # challenge: attempt gives points even when wrong
@@ -141,7 +141,7 @@ class ApiTests(unittest.TestCase):
 
         status, daily = self.req("GET", "/api/v1/daily", token=token)
         self.assertEqual(status, 200)
-        self.assertEqual(len(daily["lessons"]), 3)
+        self.assertEqual(len(daily["lessons"]), 4)
 
         lesson = daily["lessons"][0]
         row = db.one("SELECT * FROM tasks WHERE lesson_id=? AND seq=1", (lesson["id"],))
@@ -417,7 +417,7 @@ class McpKeyTests(unittest.TestCase):
 
         status, daily = rpc("tools/call", {"name": "get_daily", "arguments": {}}, mid=2)
         payload = json.loads(daily["result"]["content"][0]["text"])
-        self.assertEqual(len(payload["lessons"]), 3)
+        self.assertEqual(len(payload["lessons"]), 4)
         lesson = payload["lessons"][0]
         self.assertEqual(lesson["kind"], "warmup")
         answer = db.one("SELECT answer FROM tasks WHERE lesson_id=? AND seq=1", (lesson["lesson_id"],))["answer"]

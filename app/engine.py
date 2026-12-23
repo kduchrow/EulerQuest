@@ -6,7 +6,7 @@ import secrets
 import threading
 from zoneinfo import ZoneInfo
 
-from . import db, generators, ledger, xp
+from . import db, formulas, generators, ledger, xp
 
 TZ = ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))
 
@@ -16,7 +16,9 @@ POINTS = {
     "equation": {"per_task": 8, "max": 24},
     "challenge": {"attempt": 15, "correct": 40},
 }
-LESSON_LABEL = {"warmup": "Aufwärmen", "equation": "Gleichung", "challenge": "Herausforderung"}
+LESSON_LABEL = {"warmup": "Aufwärmen", "equation": "Gleichung", "challenge": "Herausforderung", "mission": "Mission"}
+_LESSON_ORDER = "CASE kind WHEN 'warmup' THEN 1 WHEN 'equation' THEN 2 WHEN 'challenge' THEN 3 ELSE 4 END"
+MISSION_KIND = "mission"
 _lock = threading.RLock()
 
 
@@ -25,11 +27,13 @@ def today():
 
 
 def _level_col(kind):
-    return {"warmup": "level_warmup", "equation": "level_equation", "challenge": "level_challenge"}[kind]
+    return {"warmup": "level_warmup", "equation": "level_equation", "challenge": "level_challenge",
+            "mission": "level_warmup"}[kind]
 
 
 def _next_col(kind):
-    return {"warmup": "next_warmup", "equation": "next_equation", "challenge": "next_challenge"}[kind]
+    return {"warmup": "next_warmup", "equation": "next_equation", "challenge": "next_challenge",
+            "mission": "next_warmup"}[kind]
 
 
 def ensure_user_row(user_id):
@@ -39,43 +43,59 @@ def ensure_user_row(user_id):
     return row
 
 
+def _create_lesson(user_id, day, kind, lvl, seed):
+    lesson_id = f"l_{secrets.token_hex(6)}"
+    db.execute(
+        "INSERT INTO lessons(id, user_id, day, kind, level, created_at) VALUES(?,?,?,?,?,?)",
+        (lesson_id, user_id, day, kind, lvl, db.now()),
+    )
+    tasks = generators.generate_lesson(kind, lvl, seed)
+    for i, t in enumerate(tasks, start=1):
+        db.execute(
+            "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation, served_at, topic, why) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (lesson_id, i, t["prompt"], t["answer"], t["kind"], json.dumps(t.get("meta") or {}),
+             t.get("explanation") or "", db.now() if i == 1 else None,
+             t.get("topic"), t.get("why")),
+        )
+    # issue #19: commit the task set before the first answer
+    try:
+        ledger.precommit_lesson(lesson_id)
+    except Exception:  # noqa: BLE001 - commitment is best effort
+        pass
+    return db.one("SELECT * FROM lessons WHERE id=?", (lesson_id,))
+
+
 def ensure_day(user_id, day=None):
-    """Create today's 3 lessons for a user if missing. Returns lesson list."""
+    """Create today's lessons for a user if missing. Returns lesson list.
+
+    The three core lessons (warmup, equation, challenge) plus the optional daily
+    mission (issue #7) — the mission never counts for day completion or streak.
+    """
     day = day or today()
     with _lock:
         user = ensure_user_row(user_id)
-        existing = db.query("SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY CASE kind WHEN 'warmup' THEN 1 WHEN 'equation' THEN 2 ELSE 3 END", (user_id, day))
-        if existing:
-            return existing
-        if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
-            db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
-        levels = {k: max(1, min(generators.MAX_LEVEL, int(user[_next_col(k)]))) for k in LESSON_KINDS}
-        # challenge is deliberately a notch above the day's base level
-        base = max(levels["warmup"], levels["equation"])
-        levels["challenge"] = max(levels["challenge"], min(generators.MAX_LEVEL, base + 1))
-        lessons = []
-        for kind in LESSON_KINDS:
-            lvl = levels[kind]
-            db.execute(
-                "UPDATE users SET %s=? WHERE id=?" % _next_col(kind),
-                (lvl, user_id),
-            )
-            lesson_id = f"l_{secrets.token_hex(6)}"
-            db.execute(
-                "INSERT INTO lessons(id, user_id, day, kind, level, created_at) VALUES(?,?,?,?,?,?)",
-                (lesson_id, user_id, day, kind, lvl, db.now()),
-            )
-            seed = int.from_bytes(secrets.token_bytes(8), "big")
-            tasks = generators.generate_lesson(kind, lvl, seed)
-            for i, t in enumerate(tasks, start=1):
-                db.execute(
-                    "INSERT INTO tasks(lesson_id, seq, prompt, answer, kind, meta, explanation, served_at) "
-                    "VALUES(?,?,?,?,?,?,?,?)",
-                    (lesson_id, i, t["prompt"], t["answer"], t["kind"], json.dumps(t.get("meta") or {}),
-                     t.get("explanation") or "", db.now() if i == 1 else None),
-                )
-            lessons.append(db.one("SELECT * FROM lessons WHERE id=?", (lesson_id,)))
-        return lessons
+        existing = db.query(
+            "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
+        )
+        if not existing:
+            if not db.one("SELECT id FROM days WHERE user_id=? AND day=?", (user_id, day)):
+                db.execute("INSERT INTO days(user_id, day, created_at) VALUES(?,?,?)", (user_id, day, db.now()))
+            levels = {k: max(1, min(generators.MAX_LEVEL, int(user[_next_col(k)]))) for k in LESSON_KINDS}
+            # challenge is deliberately a notch above the day's base level
+            base = max(levels["warmup"], levels["equation"])
+            levels["challenge"] = max(levels["challenge"], min(generators.MAX_LEVEL, base + 1))
+            for kind in LESSON_KINDS:
+                lvl = levels[kind]
+                db.execute("UPDATE users SET %s=? WHERE id=?" % _next_col(kind), (lvl, user_id))
+                _create_lesson(user_id, day, kind, lvl, int.from_bytes(secrets.token_bytes(8), "big"))
+        mission = db.one("SELECT id FROM lessons WHERE user_id=? AND day=? AND kind='mission'", (user_id, day))
+        if not mission:
+            lvl = max(1, min(generators.MAX_LEVEL, max(int(user["next_warmup"]), int(user["next_equation"]))))
+            _create_lesson(user_id, day, MISSION_KIND, lvl, int.from_bytes(secrets.token_bytes(8), "big"))
+        return db.query(
+            "SELECT * FROM lessons WHERE user_id=? AND day=? ORDER BY " + _LESSON_ORDER, (user_id, day)
+        )
 
 
 def lesson_tasks(lesson_id, reveal_answers=False):
@@ -88,6 +108,8 @@ def lesson_tasks(lesson_id, reveal_answers=False):
             "answered": r["correct"] is not None,
             "correct": bool(r["correct"]) if r["correct"] is not None else None,
             "user_answer": r["user_answer"],
+            "topic": r.get("topic"),
+            "why": r.get("why") or generators.WHY.get(r.get("topic") or "", generators.WHY_FALLBACK),
         }
         if r["correct"] is not None or reveal_answers:
             item["explanation"] = r["explanation"]
@@ -172,6 +194,7 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
                 "normalized": normalized,
                 "points": 0,
                 "explanation": task["explanation"],
+                "why": task.get("why") or generators.WHY.get(task.get("topic") or "", generators.WHY_FALLBACK),
                 "expected": None,
                 "retry": True,
                 "lesson_done": False,
@@ -186,6 +209,18 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         )
         db.execute("UPDATE lessons SET points_awarded=points_awarded+? WHERE id=?", (points, lesson_id))
         db.execute("UPDATE users SET points=points+? WHERE id=?", (points, user_id))
+        # issue #16: answering a task unlocks its formula cheat-sheet card
+        formulas.unlock_for_task(user_id, task, now=now_ts)
+        # issue #9: wrong answers land in the mistake notebook (missions excluded)
+        if not ok and lesson["kind"] in LESSON_KINDS:
+            try:
+                from . import mistakes as mistakes_mod
+                mistakes_mod.record(
+                    user_id, task, level=lesson["level"], topic=task.get("topic"),
+                    why=task.get("why"), now=now_ts,
+                )
+            except Exception:  # noqa: BLE001 - the notebook must never break answering
+                pass
 
         remaining = next_open_task(lesson_id)
         if remaining is not None and remaining["served_at"] is None:
@@ -194,6 +229,8 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         if remaining is None:
             db.execute("UPDATE lessons SET status='done' WHERE id=?", (lesson_id,))
             day_info = _maybe_complete_day(user_id, lesson["day"])
+            # issues #11/#13/#18: trophies, webhook events, mission certificates
+            day_info = _after_lesson_done(ensure_user_row(user_id), lesson, task, day_info)
             # issue #2: receipt for this lesson + ask peers to confirm the XP
             ledger.verify_lesson_async(user_id, lesson_id)
 
@@ -202,12 +239,27 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
             "normalized": normalized,
             "points": points,
             "explanation": task["explanation"],
+            "why": task.get("why") or generators.WHY.get(task.get("topic") or "", generators.WHY_FALLBACK),
             "expected": task["answer"] if not ok else None,
             "retry": False,
             "lesson_done": remaining is None,
             "remaining": None if remaining is None else remaining["seq"],
             "freeze_used": bool(day_info.get("freeze_used")),
+            "achievements": day_info.get("achievements", []),
+            "certificate": day_info.get("certificate"),
         }
+        if lesson["kind"] == MISSION_KIND:
+            try:
+                from . import missions
+                meta = {}
+                try:
+                    meta = json.loads(task.get("meta") or "{}")
+                except ValueError:
+                    meta = {}
+                result["outcome"] = missions.outcome_text(meta, answer, ok)
+                result["outcome_svg"] = missions.outcome_svg(meta, answer, ok)
+            except Exception:  # noqa: BLE001 - outcome art is optional
+                pass
         return result
 
 
@@ -289,6 +341,92 @@ def reset_feedback_after_day(user_id, day):
     pass  # level is copied on lesson creation (ensure_day)
 
 
+def _maybe_award_certificate(user_id, username, day):
+    """Issue #18: three consecutive mission days of one arc earn a certificate."""
+    if (db.get_meta("arcs_enabled") or "1") != "1":
+        return None
+    from . import missions
+
+    try:
+        d = datetime.datetime.strptime(day, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    arc, _idx = missions.arc_for_day(day)
+    iso = d.isocalendar()
+    week = f"{iso[0]}-W{iso[1]:02d}"
+    days = [(d - datetime.timedelta(days=off)).strftime("%Y-%m-%d") for off in (2, 1, 0)]
+    idxs = []
+    for dd in days:
+        row = db.one("SELECT status FROM lessons WHERE user_id=? AND day=? AND kind='mission'", (user_id, dd))
+        if not row or row["status"] != "done":
+            return None
+        day_arc, day_idx = missions.arc_for_day(dd)
+        if day_arc != arc:
+            return None
+        idxs.append(day_idx)
+    if sorted(idxs) != [0, 1, 2]:
+        return None
+    cur = db.execute(
+        "INSERT OR IGNORE INTO certificates(user_id, arc_id, week, day, earned_at) VALUES(?,?,?,?,?)",
+        (user_id, arc, week, day, db.now()),
+    )
+    if not cur.rowcount:
+        return None
+    return {
+        "arc": arc, "title": missions.ARC_TITLES.get(arc, arc), "week": week, "day": day,
+        "text": missions.certificate_text(username, arc, day),
+    }
+
+
+def _after_lesson_done(user, lesson, task, day_info):
+    """Trophies (#11), webhook events (#13) and mission certificates (#18)."""
+    from . import missions, trophies as trophies_mod, webhook
+
+    user_id = user["id"]
+    day_info = dict(day_info or {})
+    newly = []
+    try:
+        newly = trophies_mod.check_and_award(user_id)
+    except Exception:  # noqa: BLE001 - cosmetics never block the answer flow
+        newly = []
+    row = ensure_user_row(user_id)
+    payload_user = {
+        "username": row["username"], "points": row["points"], "streak": row["streak"],
+        "day": lesson["day"],
+    }
+    try:
+        if lesson["kind"] == MISSION_KIND:
+            meta = {}
+            try:
+                meta = json.loads(task.get("meta") or "{}")
+            except ValueError:
+                meta = {}
+            webhook.fire("mission_completed", payload_user, {
+                "lesson": lesson["id"], "level": lesson["level"], "mission": meta.get("mission", ""),
+            })
+        if day_info.get("completed"):
+            webhook.fire("day_completed", payload_user, {"freeze_used": bool(day_info.get("freeze_used"))})
+            milestone = webhook.streak_milestone(int(row["streak"] or 0))
+            if milestone:
+                webhook.fire("streak_milestone", payload_user, {"milestone": milestone})
+        for code in newly:
+            webhook.fire("achievement", payload_user, {"code": code})
+    except Exception:  # noqa: BLE001 - webhook is best effort
+        pass
+    cert = _maybe_award_certificate(user_id, row["username"], lesson["day"]) if lesson["kind"] == MISSION_KIND else None
+    day_info["achievements"] = newly
+    if cert:
+        day_info["certificate"] = cert
+    return day_info
+
+
+def certificates(user_id):
+    """Issue #18: earned mission certificates."""
+    rows = db.query("SELECT arc_id, week, day, earned_at FROM certificates WHERE user_id=? ORDER BY earned_at DESC", (user_id,))
+    from . import missions
+    return [{**r, "title": missions.ARC_TITLES.get(r["arc_id"], r["arc_id"])} for r in rows]
+
+
 def stats(user_id):
     user = ensure_user_row(user_id)
     total_answered = db.one(
@@ -341,7 +479,45 @@ def stats(user_id):
             "equation": user["next_equation"],
             "challenge": user["next_challenge"],
         },
+        "topics": _topics_mastery(user_id),
+        "achievements": _achievements(user_id),
+        "accessory": _accessory(user_id),
+        "mistakes_due": _mistakes_due(user_id),
+        "blitz_best": int(user.get("blitz_best") or 0),
     }
+
+
+def _topics_mastery(user_id):
+    try:
+        from . import topics
+        return topics.mastery(user_id)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _achievements(user_id):
+    try:
+        from . import trophies
+        return trophies.list_for_user(user_id)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _accessory(user_id):
+    try:
+        from . import trophies
+        row = ensure_user_row(user_id)
+        return row.get("euler_accessory") or trophies.accessory_for(user_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _mistakes_due(user_id):
+    try:
+        from . import mistakes
+        return mistakes.due_count(user_id)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 # ---------------------------------------------------------------- federation
@@ -594,3 +770,91 @@ def validators(user_id=None):
         })
     rows.sort(key=lambda r: (-int(r.get("credits") or 0), r["name"] or ""))
     return rows
+
+
+def evening_reminder(user):
+    """Issue #15: short reminder text when the day is still open, else None.
+
+    Only fires for users with an active streak or activity in the last 7 days,
+    and respects the per-user opt-out (users.notify_evening).
+    """
+    row = ensure_user_row(user["id"])
+    if not int(row.get("notify_evening", 1) or 0):
+        return None
+    day = today()
+    day_row = db.one("SELECT completed FROM days WHERE user_id=? AND day=?", (user["id"], day))
+    if day_row and day_row["completed"]:
+        return None
+    rows = db.query("SELECT kind, status FROM lessons WHERE user_id=? AND day=?", (user["id"], day))
+    done = {r["kind"] for r in rows if r["status"] == "done"}
+    missing = [k for k in ("warmup", "equation") if k not in done]
+    if not missing:
+        return None
+    streak = int(row["streak"] or 0)
+    active_recent = False
+    if streak > 0:
+        active_recent = True
+    else:
+        week_ago = (datetime.datetime.strptime(day, "%Y-%m-%d").date() - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
+        active_recent = bool(db.one(
+            "SELECT 1 AS x FROM days WHERE user_id=? AND day>=? AND completed=1", (user["id"], week_ago)
+        )) or bool(db.one(
+            "SELECT 1 AS x FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND l.day>=? AND t.correct IS NOT NULL",
+            (user["id"], week_ago),
+        ))
+    if not active_recent:
+        return None
+    names = {"warmup": "Aufwärmen", "equation": "Gleichung"}
+    text = f"🦉 Euler: {len(missing)} Einheit(en) fehlen noch ({', '.join(names[k] for k in missing)})"
+    if streak > 0:
+        text += f" – Streak {streak} 🔥 ist in Gefahr."
+    else:
+        text += " – heute zählt's für deinen Streak."
+    return text
+
+
+def stats_history(user_id, days=90):
+    """Issue #17: per-day activity for the heatmap (bounded 7..365 days)."""
+    try:
+        days = max(7, min(365, int(days)))
+    except (TypeError, ValueError):
+        days = 90
+    end_date = datetime.datetime.now(TZ).date()
+    start = (end_date - datetime.timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    end = end_date.strftime("%Y-%m-%d")
+    rows = db.query(
+        "SELECT l.day AS day, COUNT(*) AS answered, COALESCE(SUM(t.correct),0) AS correct, "
+        "COALESCE(SUM(t.points),0) AS points FROM tasks t JOIN lessons l ON l.id=t.lesson_id "
+        "WHERE l.user_id=? AND t.correct IS NOT NULL AND l.day>=? AND l.day<=? GROUP BY l.day",
+        (user_id, start, end),
+    )
+    by_day = {r["day"]: r for r in rows}
+    kind_rows = db.query(
+        "SELECT l.day AS day, l.kind AS kind, COUNT(*) AS n, COALESCE(SUM(t.correct),0) AS c "
+        "FROM tasks t JOIN lessons l ON l.id=t.lesson_id WHERE l.user_id=? AND t.correct IS NOT NULL "
+        "AND l.day>=? AND l.day<=? GROUP BY l.day, l.kind",
+        (user_id, start, end),
+    )
+    kinds_by_day = {}
+    for r in kind_rows:
+        kinds_by_day.setdefault(r["day"], {})[r["kind"]] = {"answered": int(r["n"]), "correct": int(r["c"])}
+    done_rows = db.query(
+        "SELECT day FROM days WHERE user_id=? AND day>=? AND day<=? AND completed=1", (user_id, start, end)
+    )
+    done = {r["day"] for r in done_rows}
+    out = []
+    cursor = datetime.datetime.strptime(start, "%Y-%m-%d").date()
+    end_d = datetime.datetime.strptime(end, "%Y-%m-%d").date()
+    while cursor <= end_d:
+        day = cursor.strftime("%Y-%m-%d")
+        row = by_day.get(day)
+        out.append({
+            "day": day,
+            "answered": int(row["answered"]) if row else 0,
+            "correct": int(row["correct"]) if row else 0,
+            "points": int(row["points"]) if row else 0,
+            "completed": day in done,
+            "by_kind": kinds_by_day.get(day, {}),
+        })
+        cursor += datetime.timedelta(days=1)
+    return {"start": start, "end": end, "days": days, "history": out}

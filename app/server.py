@@ -10,10 +10,11 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import admin, auth, chat, db, engine, ledger, matrix_bot, mcp, ops, wolfram, xp
+from . import (admin, auth, blitz, chat, db, duels, engine, formulas, ledger, matrix_bot, mcp,
+               mistakes, ops, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.6.0"
+SERVER_VERSION = "0.7.0"
 
 
 class _RateLimiter:
@@ -239,6 +240,41 @@ class Handler(BaseHTTPRequestHandler):
                     "leaderboard": engine.leaderboard(user["id"], scope=scope),
                     "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
                 })
+            if path == "/api/v1/topics":
+                user = _user_from_request(self)
+                return self._send(200, {
+                    "topics": topics.mastery(user["id"]),
+                    "weakest": topics.weakest(user["id"]),
+                    "labels": topics.LABELS,
+                })
+            if path == "/api/v1/mistakes":
+                user = _user_from_request(self)
+                return self._send(200, {"due": mistakes.due(user["id"]), "count": mistakes.due_count(user["id"])})
+            if path == "/api/v1/achievements":
+                user = _user_from_request(self)
+                return self._send(200, {
+                    "achievements": trophies.list_for_user(user["id"]),
+                    "catalog": trophies.ACHIEVEMENTS,
+                    "accessories": trophies.ACCESSORIES,
+                    "accessory": user.get("euler_accessory") or trophies.accessory_for(user["id"]),
+                    "unlocked_accessories": trophies.unlocked_accessories(user["id"]),
+                })
+            if path == "/api/v1/blitz/leaderboard":
+                _user_from_request(self)
+                return self._send(200, {"leaderboard": blitz.leaderboard()})
+            if path == "/api/v1/duels":
+                user = _user_from_request(self)
+                rows = duels.list_for_user(user["id"])
+                return self._send(200, {"week": duels.week_key(), "duels": rows})
+            if path == "/api/v1/certificates":
+                user = _user_from_request(self)
+                return self._send(200, {"certificates": engine.certificates(user["id"])})
+            if path == "/api/v1/formulas":
+                user = _user_from_request(self)
+                return self._send(200, {"formulas": formulas.list_for_user(user["id"])})
+            if path == "/api/v1/stats/history":
+                user = _user_from_request(self)
+                return self._send(200, engine.stats_history(user["id"], (query.get("days") or ["90"])[0]))
             if path == "/api/v1/friends":
                 user = _user_from_request(self)
                 friends = engine.list_friends()
@@ -332,6 +368,9 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/v1/bridge/answer": ("bridge-answer", 240),
                 "/api/v1/bridge/tasks": ("bridge-tasks", 120),
                 "/api/v1/bridge/weekly": ("bridge-weekly", 120),
+                "/api/v1/bridge/reminder": ("bridge-reminder", 120),
+                "/api/v1/blitz/start": ("blitz-start", 30),
+                "/api/v1/blitz/answer": ("blitz-answer", 300),
                 "/api/v1/chat": ("chat", 240),
                 "/api/v1/answer": ("answer", 600),
                 "/mcp": ("mcp", 600),
@@ -367,6 +406,38 @@ class Handler(BaseHTTPRequestHandler):
                     seq = _int_id(seq, "seq")
                 res = engine.submit_answer(user["id"], lesson_id, _text(body.get("answer"), 200), seq)
                 return self._send(200, res)
+            if path == "/api/v1/mistakes/answer":
+                user = _user_from_request(self)
+                return self._send(200, mistakes.answer(
+                    user["id"], _int_id(body.get("id"), "id"), _text(body.get("answer"), 200)
+                ))
+            if path == "/api/v1/blitz/start":
+                user = _user_from_request(self)
+                lvl = body.get("level")
+                lvl = int(lvl) if isinstance(lvl, (int, float)) and not isinstance(lvl, bool) else user["level_warmup"]
+                return self._send(200, blitz.start(user["id"], lvl))
+            if path == "/api/v1/blitz/answer":
+                user = _user_from_request(self)
+                return self._send(200, blitz.answer(
+                    user["id"], _id(body.get("round_id"), "round_id"), _text(body.get("answer"), 200)
+                ))
+            if path == "/api/v1/duels":
+                user = _user_from_request(self)
+                row = duels.create(user["id"], _text(body.get("peer_url"), 300), _text(body.get("peer_player"), 80))
+                return self._send(201, {"duel": row})
+            if path == "/api/v1/duels/respond":
+                user = _user_from_request(self)
+                row = duels.respond(user["id"], _int_id(body.get("id"), "id"), bool(body.get("accept")))
+                return self._send(200, {"duel": row})
+            if path == "/api/v1/account/accessory":
+                user = _user_from_request(self)
+                code = _text(body.get("accessory"), 32) or None
+                if code and code not in {a["code"] for a in trophies.ACCESSORIES}:
+                    raise ApiError("Unbekanntes Zubehör")
+                if code and not trophies.accessory_unlocked(user["id"], code):
+                    raise ApiError("Zubehör noch nicht freigeschaltet", 403)
+                db.execute("UPDATE users SET euler_accessory=? WHERE id=?", (code, user["id"]))
+                return self._send(200, {"accessory": code})
             if path == "/api/v1/feedback":
                 user = _user_from_request(self)
                 res = engine.set_feedback(
@@ -483,6 +554,11 @@ class Handler(BaseHTTPRequestHandler):
                 _bridge_key_ok(self)
                 user = _bridge_user()
                 return self._send(200, {"message": chat.weekly_message(user)})
+            if path == "/api/v1/bridge/reminder":
+                _bridge_key_ok(self)
+                user = _bridge_user()
+                text = engine.evening_reminder(user)
+                return self._send(200, {"message": text or "", "needed": bool(text)})
             if path == "/api/v1/admin/announce":
                 key = self.headers.get("X-Admin-Key", "")
                 expected = os.environ.get("MATHQUEST_ADMIN_KEY", "")
