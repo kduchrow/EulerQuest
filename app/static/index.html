@@ -381,13 +381,13 @@ function render(me, daily) {
     }).join("");
     let html = `
       <div class="lesson-head">
-        <div class="lesson-title">${icons[lesson.kind]} ${lesson.label} <span class="pill">Level ${lesson.level}</span></div>
+        <div class="lesson-title">${icons[lesson.kind] || "✏️"} ${lesson.label || lesson.kind} <span class="pill">Level ${lesson.level}</span></div>
         <div class="dots">${dots}</div>
       </div>
-      <div class="muted" style="font-size:13px">${hints[lesson.kind]}</div>`;
+      <div class="muted" style="font-size:13px">${hints[lesson.kind] || ""}</div>`;
     if (lesson.status === "done") {
       html += `<div class="ok">✅ Erledigt · +${lesson.points_awarded} Punkte</div>`;
-      if (lesson.kind !== "challenge") {
+      if (lesson.kind === "warmup" || lesson.kind === "equation") {
         const fb = lesson.feedback;
         const fbLabel = { easy: 'zu leicht', ok: 'genau richtig', hard: 'zu schwer' }[fb];
         html += `<div class="feedback">
