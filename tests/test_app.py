@@ -1048,7 +1048,8 @@ class HardeningTests(unittest.TestCase):
             auth.register("anna-1_x", "geheim")
 
     def test_admin_ui_uses_data_attributes_not_inline_user_strings(self):
-        html = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "static", "index.html")).read()
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "static")
+        html = open(os.path.join(static, "index.html")).read() + open(os.path.join(static, "admin.html")).read()
         self.assertNotIn("onclick=\"adminRename('", html)
         self.assertNotIn("onclick=\"adminDelete('", html)
         self.assertNotIn("onclick=\"adminSetPassword('", html)

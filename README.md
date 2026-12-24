@@ -490,6 +490,15 @@ automation:
   immediately and refreshed in a background thread, deduplicated per peer), 1.5 s timeout, and cold-cache
   peers are fetched in parallel (ThreadPoolExecutor).
 
+### UI structure (0.9.0)
+
+`index.html` is a tabbed practice app: **Üben** (one task stage at a time with flow chips, next-step button
+and a touch/mouse whiteboard for equation, challenge, mission and practice tasks — stored per lesson in
+localStorage), **Fortschritt** (heatmap, topic map, trophies, leaderboard, credits), **Lernen**
+(mistakes, blitz, formula cards, duel) and **Konto** (API keys, password, friends list). Admin tools
+(users, verification queue, friends admin, backups, federation toggle, audit log) live on their own page
+`/static/admin.html`, linked only for admin accounts. Shared styles moved to `/static/app.css`.
+
 ## Known PoC limits
 
 - No email / password-reset-by-mail (admins can set a new password in the admin card)

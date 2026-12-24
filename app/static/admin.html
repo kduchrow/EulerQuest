@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MathQuest – Admin</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  .adminhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 18px; }
+  .adminhead a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  .adminsec { margin-bottom: 16px; }
+  .adminsec h2 { font-size: 16px; margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="adminhead">
+    <a href="/">← Zurück zum Üben</a>
+    <h1 style="font-size: 22px; margin: 0;">🛠 MathQuest Admin</h1>
+    <span class="muted" id="who" style="font-size: 13px; margin-left: auto;"></span>
+  </div>
+
+  <div class="card" id="denied">
+    <div class="lesson-title">Admin-Zugriff</div>
+    <p class="muted" id="deniedMsg">Du bist nicht als Admin eingeloggt. Melde dich auf der Übungsseite mit einem Admin-Konto an und komm zurück.</p>
+  </div>
+
+  <div id="adminMain" class="hidden">
+    <div class="card adminsec">
+      <div class="lesson-head">
+        <h2>👥 Benutzer</h2>
+        <button class="ghost small" onclick="loadAdmin()">Aktualisieren</button>
+      </div>
+      <p class="muted" style="font-size:13px">Nur für Admins. Ohne Belege = endgültig gelöscht; mit Belegen = ausgeblendet (die Hash-Kette bleibt prüfbar).</p>
+      <div id="adminMsg" class="muted" style="font-size:13px"></div>
+      <div id="adminUsers"></div>
+    </div>
+
+    <div class="card adminsec">
+      <h2>🔎 Verifikation</h2>
+      <p class="muted" style="font-size:13px">Offene Belege (pending) werden automatisch alle 30 Minuten erneut an alle Server geschickt. Nach 64 erfolglosen Versuchen steht ein Beleg hier als „festgefahren“.</p>
+      <div id="verifyStatus" class="muted" style="font-size:13px">…</div>
+      <div class="row" style="margin-top:8px">
+        <button class="small" onclick="pushVerify()">Alle pending erneut prüfen</button>
+        <button class="ghost small" onclick="loadVerify()">Aktualisieren</button>
+      </div>
+      <div id="verifyMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
+    </div>
+
+    <div class="card adminsec">
+      <h2>🌐 Freundeserver</h2>
+      <p class="muted" style="font-size:13px">Jeder kann seinen eigenen MathQuest-Server betreiben. Hier URLs eintragen/entfernen.</p>
+      <div class="row" style="align-items:center" id="friendAddBox">
+        <input id="friendName" type="text" placeholder="Name (z. B. Freunds Server)">
+        <input id="friendUrl" type="text" placeholder="https://math.example.de">
+        <button class="small" onclick="addFriend()">Hinzufügen</button>
+      </div>
+      <div id="friendMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      <div id="friendsList" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card adminsec">
+      <div class="lesson-head">
+        <h2>💾 Backups &amp; Föderation</h2>
+        <button class="ghost small" onclick="adminBackup()">Backup jetzt</button>
+      </div>
+      <div class="row" style="align-items:center;margin-bottom:6px">
+        <label class="muted" style="font-size:13px"><input type="checkbox" id="fedEnabled" onchange="adminFederation()"> Föderation/Export erlauben</label>
+      </div>
+      <div id="backupsList" class="muted" style="font-size:13px"></div>
+    </div>
+
+    <div class="card adminsec">
+      <h2>📜 Audit-Log</h2>
+      <div id="auditList" class="muted" style="font-size:13px"></div>
+    </div>
+  </div>
+
+  <footer>MathQuest Admin · <a href="/">zurück zum Üben</a></footer>
+</div>
+
+<script>
+const API = location.origin + "/api/v1";
+const TOKEN = localStorage.getItem("mq_token") || "";
+
+function $(id) { return document.getElementById(id); }
+
+function escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (TOKEN) headers["Authorization"] = "Bearer " + TOKEN;
+  const res = await fetch(API + path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+async function boot() {
+  if (!TOKEN) { $("denied").classList.remove("hidden"); return; }
+  try {
+    const me = await api("/me");
+    if (!(me.user && me.user.is_admin)) { $("denied").classList.remove("hidden"); return; }
+    $("who").textContent = "Admin: " + me.username;
+    $("denied").classList.add("hidden");
+    $("adminMain").classList.remove("hidden");
+    loadAdmin();
+    loadVerify();
+    loadFriends();
+  } catch (e) {
+    $("deniedMsg").textContent = "Konnte nicht prüfen, ob du Admin bist: " + e.message;
+  }
+}
+
+async function loadAdmin() {
+  const data = await api("/admin/users");
+  $("adminUsers").innerHTML = (data.users || []).map(u => {
+    const info = `${u.points} P · 🔥${u.streak} · ${u.lessons} Lektionen · ${u.receipts} Belege${u.active_api_keys ? " · " + u.active_api_keys + " Key(s)" : ""}`;
+    const safe = escapeHtml(u.username);
+    const ops = u.deleted
+      ? `<button class="ghost small" data-act="restore" data-user="${safe}">Wiederherstellen</button>`
+      : `<button class="ghost small" data-act="rename" data-user="${safe}">Umbenennen</button>
+         <button class="ghost small" data-act="password" data-user="${safe}">PW setzen</button>
+         <button class="ghost small" data-act="delete" data-user="${safe}">Löschen</button>`;
+    return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)">
+      <b>${escapeHtml(u.username)}</b>${u.deleted ? ` <span class="bad">gelöscht</span>` : ""}
+      <span class="muted" style="font-size:13px">${info}</span>
+      <span style="margin-left:auto">${ops}</span>
+    </div>`;
+  }).join("") || `<div class="muted">Keine Benutzer.</div>`;
+  $("adminUsers").querySelectorAll("button[data-act]").forEach((b) => {
+    b.onclick = () => {
+      const name = b.dataset.user;
+      if (b.dataset.act === "rename") adminRename(name);
+      else if (b.dataset.act === "delete") adminDelete(name);
+      else if (b.dataset.act === "password") adminSetPassword(name);
+      else if (b.dataset.act === "restore") adminRestore(name);
+    };
+  });
+  loadBackups();
+  loadAudit();
+}
+
+async function loadBackups() {
+  try {
+    const data = await api("/admin/backups");
+    $("backupsList").innerHTML = (data.backups || []).map(b =>
+      `<div style="margin-bottom:4px">• <a href="#" data-backup-name="${escapeHtml(b.name)}">${escapeHtml(b.name)}</a> <span class="muted">(${Math.round(b.size / 1024)} KB · ${new Date(b.created_at * 1000).toLocaleString("de-DE")})</span></div>`
+    ).join("") || `<div class="muted">Noch keine Backups (Auto-Backup 1×/Tag).</div>`;
+    $("backupsList").querySelectorAll("a[data-backup-name]").forEach((a) => {
+      a.onclick = (ev) => { ev.preventDefault(); downloadBackup(a.dataset.backupName); };
+    });
+    const fed = await api("/admin/federation");
+    $("fedEnabled").checked = !!fed.enabled;
+  } catch (e) { /* ignore */ }
+}
+
+async function loadAudit() {
+  try {
+    const data = await api("/admin/audit");
+    $("auditList").innerHTML = (data.audit || []).slice(0, 25).map(a =>
+      `<div style="font-size:12px">${new Date(a.at * 1000).toLocaleString("de-DE")} · <b>${escapeHtml(a.actor)}</b> ${escapeHtml(a.action)}${a.detail ? " · " + escapeHtml(a.detail) : ""}</div>`
+    ).join("") || `<div class="muted">Noch keine Einträge.</div>`;
+  } catch (e) { /* ignore */ }
+}
+
+async function loadVerify() {
+  try {
+    const v = await api("/admin/verify-status");
+    const stuck = v.stuck || [];
+    let html = `Offen: <b>${v.pending}</b> · festgefahren: <b>${stuck.length}</b> · Peers: ${v.peers} · nötige Bestätigungen: ${v.required_confirmations} (max. Versuche: ${v.max_attempts})`;
+    if (stuck.length) {
+      html += "<div style=\"margin-top:8px\">" + stuck.map(s =>
+        `<div style="font-size:12px">⚠️ <b>${escapeHtml(s.username)}</b> ${escapeHtml(s.day)} ${escapeHtml(s.scope)} · ${s.xp} P · ${s.verify_attempts} Versuche · ${escapeHtml(s.verify_error)}</div>`
+      ).join("") + "</div>";
+    }
+    $("verifyStatus").innerHTML = html;
+  } catch (e) { $("verifyStatus").textContent = e.message; }
+}
+
+async function pushVerify() {
+  try {
+    const r = await api("/admin/verify-pending", { method: "POST", body: "{}" });
+    $("verifyMsg").textContent = `Alle pending erneut geschickt – zurückgesetzt: ${r.reset}, noch offen: ${r.pending_left}`;
+    loadVerify();
+    loadAudit();
+  } catch (e) { $("verifyMsg").textContent = e.message; }
+}
+
+async function adminBackup() {
+  try {
+    const res = await api("/admin/backup", { method: "POST", body: "{}" });
+    $("adminMsg").textContent = "Backup erstellt: " + res.backup.name + " (" + Math.round(res.backup.size / 1024) + " KB)";
+    loadBackups();
+    loadAudit();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function downloadBackup(name) {
+  try {
+    const res = await fetch(API + "/admin/backups/" + encodeURIComponent(name), { headers: { Authorization: "Bearer " + TOKEN } });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminFederation() {
+  try {
+    await api("/admin/federation", { method: "POST", body: JSON.stringify({ enabled: $("fedEnabled").checked }) });
+    $("adminMsg").textContent = "Föderation/Export: " + ($("fedEnabled").checked ? "öffentlich" : "privat");
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminSetPassword(name) {
+  const pw = prompt("Neues Passwort für „" + name + "“ (min. 4 Zeichen):", "");
+  if (pw === null || pw.length < 4) return;
+  try {
+    await api("/admin/users/" + encodeURIComponent(name) + "/password", { method: "POST", body: JSON.stringify({ password: pw }) });
+    $("adminMsg").textContent = "„" + name + "“: neues Passwort gesetzt, alte Sitzungen abgemeldet.";
+    loadAudit();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminDelete(name) {
+  const confirmName = prompt("Zum Löschen den Benutzernamen wiederholen:", "");
+  if (confirmName === null) return;
+  try {
+    const res = await api("/admin/users/" + encodeURIComponent(name) + "/delete", { method: "POST", body: JSON.stringify({ confirm: confirmName }) });
+    $("adminMsg").textContent = res.mode === "hard" ? "„" + name + "“ gelöscht (" + res.lessons_removed + " Lektionen entfernt)."
+      : "„" + name + "“ soft-deleted (" + res.kept_receipts + " Belege bleiben in der Hash-Kette).";
+    loadAdmin();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminRename(name) {
+  const newName = prompt("Neuer Benutzername für „" + name + "“:", name);
+  if (newName === null || newName.trim() === "" || newName === name) return;
+  try {
+    await api("/admin/users/" + encodeURIComponent(name) + "/rename", { method: "POST", body: JSON.stringify({ new_username: newName.trim() }) });
+    $("adminMsg").textContent = "„" + name + "“ → „" + newName.trim() + "“ umbenannt (alte Belege behalten den alten Namen im Text).";
+    loadAdmin();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function adminRestore(name) {
+  try {
+    const res = await api("/admin/users/" + encodeURIComponent(name) + "/restore", { method: "POST", body: "{}" });
+    $("adminMsg").textContent = res.restored ? "„" + name + "“ wiederhergestellt – neu einloggen (Keys bleiben widerrufen)." : "War nicht gelöscht.";
+    loadAdmin();
+  } catch (e) { $("adminMsg").textContent = e.message; }
+}
+
+async function loadFriends() {
+  try {
+    const data = await api("/friends");
+    $("friendsList").innerHTML = (data.friends || []).map(f =>
+      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url || "")}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')} <button class="ghost small" data-remove-url="${escapeHtml(f.url || "")}">Entfernen</button></div>`
+    ).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
+    $("friendsList").querySelectorAll("button[data-remove-url]").forEach((b) => {
+      b.onclick = () => removeFriend(b.dataset.removeUrl);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+async function removeFriend(url) {
+  if (!confirm("Freundeserver entfernen? " + url)) return;
+  try {
+    await api("/friends/remove", { method: "POST", body: JSON.stringify({ url }) });
+    await loadFriends();
+  } catch (e) { $("friendMsg").textContent = e.message; }
+}
+
+async function addFriend() {
+  try {
+    const name = $("friendName").value.trim();
+    const url = $("friendUrl").value.trim();
+    await api("/friends", { method: "POST", body: JSON.stringify({ name, url }) });
+    $("friendName").value = ""; $("friendUrl").value = "";
+    $("friendMsg").textContent = "Hinzugefügt.";
+    loadFriends();
+  } catch (e) { $("friendMsg").textContent = e.message; }
+}
+
+boot();
+</script>
+</body>
+</html>

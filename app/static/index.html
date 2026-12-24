@@ -13,84 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="MathQuest">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <meta name="format-detection" content="telephone=no">
-<style>
-  :root {
-    --bg: #0f0d1a; --panel: #191531; --panel-2: #211b3d; --line: #2e2650;
-    --text: #ece9ff; --muted: #a49fca; --accent: #8b6cff; --accent-2: #58d68d;
-    --warn: #ffc857; --bad: #ff6b81;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: radial-gradient(1200px 600px at 50% -10%, #241d4a 0%, var(--bg) 60%);
-    color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    min-height: 100vh;
-  }
-  a { color: var(--accent); }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 18px 60px; }
-  header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
-  header h1 { font-size: 22px; margin: 0; letter-spacing: .3px; }
-  header .sub { color: var(--muted); font-size: 13px; }
-  .owl { width: 86px; height: 86px; animation: bob 3.2s ease-in-out infinite; margin-top: -8px; }
-  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
-  .row { display: flex; gap: 14px; flex-wrap: wrap; }
-  .stat { flex: 1 1 120px; background: var(--panel-2); border-radius: 12px; padding: 12px 14px; }
-  .stat b { display: block; font-size: 22px; }
-  .stat span { color: var(--muted); font-size: 12px; letter-spacing: .4px; text-transform: uppercase; }
-  .lesson { display: flex; flex-direction: column; gap: 10px; }
-  .lesson-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .lesson-title { font-weight: 650; font-size: 17px; }
-  .pill { background: var(--panel-2); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
-  .prompt { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 19px; background: var(--panel-2);
-            padding: 12px 14px; border-radius: 10px; white-space: pre-wrap; }
-  input[type=text], input[type=password] {
-    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
-    border-radius: 10px; padding: 10px 12px; font-size: 16px; width: 220px;
-  }
-  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-  button {
-    background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px;
-    font-size: 15px; font-weight: 600; cursor: pointer;
-  }
-  button:hover { filter: brightness(1.08); }
-  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
-  button.ghost.active, button.ghost.active:hover { background: var(--accent-2); border-color: var(--accent-2); color: #0e2318; font-weight: 700; }
-  button.ghost:active { transform: translateY(1px); }
-  button.small { padding: 7px 12px; font-size: 13px; }
-  .ok { color: var(--accent-2); }
-  .bad { color: var(--bad); }
-  .muted { color: var(--muted); }
-  .feedback { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-  .bubble { background: var(--panel-2); border-radius: 14px; padding: 14px 16px; margin-bottom: 16px;
-            border-left: 3px solid var(--accent); }
-  .dots { display: flex; gap: 5px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
-  .dot.done { background: var(--accent-2); }
-  .dot.miss { background: var(--bad); }
-  .exp { white-space: pre-wrap; background: #14112a; border-radius: 10px; padding: 12px; color: #cfc9f5; font-size: 14px; }
-  table.lb { width: 100%; border-collapse: collapse; }
-  table.lb td { padding: 7px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
-  table.lb tr.me td { color: var(--accent-2); font-weight: 600; }
-  .hidden { display: none !important; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
-  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
-  .tabs button { flex: 0 0 auto; }
-  footer { color: var(--muted); font-size: 12px; margin-top: 30px; text-align: center; }
-  html { -webkit-text-size-adjust: 100%; }
-  body { overscroll-behavior-y: contain; -webkit-tap-highlight-color: transparent; }
-  .wrap { padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); padding-bottom: max(60px, env(safe-area-inset-bottom)); }
-  header { padding-top: env(safe-area-inset-top); }
-  button, a, .dot { touch-action: manipulation; }
-  button { -webkit-user-select: none; user-select: none; }
-  @media (max-width: 760px) {
-    button { min-height: 46px; padding: 12px 18px; font-size: 16px; }
-    button.small { min-height: 42px; padding: 10px 14px; font-size: 14px; }
-    input[type=text], input[type=password] { width: 100%; min-height: 46px; font-size: 16px; }
-    .row > button { flex: 1 1 auto; }
-  }
-  code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
-</style>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <div class="wrap">
@@ -180,7 +103,7 @@
 
   <!-- APP -->
   <div id="app" class="hidden">
-    <div class="row" style="margin-bottom:16px">
+    <div class="row" style="margin-bottom:12px">
       <div class="stat"><span>Punkte</span><b id="sPoints">0</b></div>
       <div class="stat"><span>Streak</span><b id="sStreak">0 🔥</b></div>
       <div class="stat"><span>Quote</span><b id="sAccuracy">–</b></div>
@@ -190,58 +113,33 @@
 
     <div class="bubble" id="eulerBubble">Euler: „Bereit für heute?“</div>
 
-    <div class="card hidden" id="adminCard">
-      <div class="lesson-head">
-        <div class="lesson-title">🛠 Admin – Benutzer</div>
-        <button class="ghost small" onclick="loadAdmin()">Aktualisieren</button>
+    <nav class="tabs mainnav" id="mainNav">
+      <button class="ghost small active" id="navUeben" onclick="showTab('ueben')">✏️ Üben</button>
+      <button class="ghost small" id="navFortschritt" onclick="showTab('fortschritt')">📊 Fortschritt</button>
+      <button class="ghost small" id="navLernen" onclick="showTab('lernen')">📚 Lernen</button>
+      <button class="ghost small" id="navKonto" onclick="showTab('konto')">👤 Konto</button>
+      <a class="ghost small hidden" id="adminLink" href="/static/admin.html">🛠 Admin</a>
+    </nav>
+
+    <section class="tabpane active" id="tabUeben">
+      <div id="flowChips" class="chips"></div>
+      <div id="flowStage"></div>
+    </section>
+
+    <section class="tabpane" id="tabFortschritt">
+      <div class="card" id="activityCard">
+        <b>📊 Aktivität (12 Wochen)</b>
+        <div id="heatmap" style="display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:10px"></div>
+        <div class="muted" id="heatmapHint" style="font-size:12px;margin-top:6px"></div>
       </div>
-      <p class="muted" style="font-size:13px">Nur für Admins. Ohne Belege = endgültig gelöscht; mit Belegen = ausgeblendet (die Hash-Kette bleibt prüfbar).</p>
-      <div id="adminMsg" class="muted" style="font-size:13px"></div>
-      <div id="adminUsers"></div>
-      <div class="lesson-title" style="margin-top:14px">💾 Backups</div>
-      <div class="row" style="align-items:center;margin-bottom:6px">
-        <button class="ghost small" onclick="adminBackup()">Backup jetzt</button>
-        <label class="muted" style="font-size:13px"><input type="checkbox" id="fedEnabled" onchange="adminFederation()"> Föderation/Export erlauben</label>
+      <div class="card" id="topicsCard">
+        <b>🧭 Themenkarte</b>
+        <div id="topicBars" style="margin-top:8px"></div>
       </div>
-      <div id="backupsList" class="muted" style="font-size:13px"></div>
-      <div class="lesson-title" style="margin-top:14px">📜 Audit-Log</div>
-      <div id="auditList" class="muted" style="font-size:13px"></div>
-    </div>
-
-    <div id="lessons"></div>
-    <div id="practiceCard"></div>
-
-    <div class="card" id="activityCard">
-      <b>📊 Aktivität (12 Wochen)</b>
-      <div id="heatmap" style="display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:10px"></div>
-      <div class="muted" id="heatmapHint" style="font-size:12px;margin-top:6px"></div>
-    </div>
-    <div class="card" id="topicsCard">
-      <b>🧭 Themenkarte</b>
-      <div id="topicBars" style="margin-top:8px"></div>
-    </div>
-    <div class="card" id="mistakesCard">
-      <b>📕 Fehler-Wiederholung</b>
-      <div id="mistakesBox" class="muted" style="font-size:13px;margin-top:6px"></div>
-    </div>
-    <div class="card" id="blitzCard">
-      <b>⚡ Blitz (60 Sekunden)</b>
-      <div id="blitzBox" style="margin-top:8px"></div>
-    </div>
-    <div class="card" id="trophyCard">
-      <b>🏆 Abzeichen</b>
-      <div id="trophyBox" style="margin-top:8px"></div>
-    </div>
-    <div class="card" id="formulaCard">
-      <b>📐 Spickzettel</b>
-      <div id="formulaBox" class="muted" style="font-size:13px;margin-top:6px"></div>
-    </div>
-    <div class="card" id="duelCard">
-      <b>⚔️ Wochen-Duell</b>
-      <div id="duelBox" class="muted" style="font-size:13px;margin-top:6px"></div>
-    </div>
-
-    <div class="grid2">
+      <div class="card" id="trophyCard">
+        <b>🏆 Abzeichen</b>
+        <div id="trophyBox" style="margin-top:8px"></div>
+      </div>
       <div class="card">
         <div class="lesson-title">🏆 Highscore</div>
         <div class="tabs">
@@ -256,19 +154,28 @@
         <p class="muted" style="font-size:13px">Witness-Credits: bestätigte Belege anderer Server (pro Tag gedeckelt).</p>
         <div id="validatorsList" class="muted" style="font-size:13px">…</div>
       </div>
-      <div class="card">
-        <div class="lesson-title">Freundeserver</div>
-        <p class="muted" style="font-size:13px">Jeder kann seinen eigenen MathQuest-Server betreiben. Admins tragen URLs ein.</p>
-        <div class="row hidden" id="friendAddBox" style="align-items:center">
-          <input id="friendName" type="text" placeholder="Name (z. B. Freunds Server)">
-          <input id="friendUrl" type="text" placeholder="https://math.example.de">
-          <button class="small" onclick="addFriend()">Hinzufügen</button>
-        </div>
-        <div id="friendMsg" class="muted" style="margin-top:8px"></div>
-        <div id="friendsList" style="margin-top:10px"></div>
-        <button class="ghost small" onclick="refreshAll()">Aktualisieren</button>
-        <button class="ghost small" onclick="logout()">Logout</button>
+    </section>
+
+    <section class="tabpane" id="tabLernen">
+      <div class="card" id="mistakesCard">
+        <b>📕 Fehler-Wiederholung</b>
+        <div id="mistakesBox" class="muted" style="font-size:13px;margin-top:6px"></div>
       </div>
+      <div class="card" id="blitzCard">
+        <b>⚡ Blitz (60 Sekunden)</b>
+        <div id="blitzBox" style="margin-top:8px"></div>
+      </div>
+      <div class="card" id="formulaCard">
+        <b>📐 Spickzettel</b>
+        <div id="formulaBox" class="muted" style="font-size:13px;margin-top:6px"></div>
+      </div>
+      <div class="card" id="duelCard">
+        <b>⚔️ Wochen-Duell</b>
+        <div id="duelBox" class="muted" style="font-size:13px;margin-top:6px"></div>
+      </div>
+    </section>
+
+    <section class="tabpane" id="tabKonto">
       <div class="card">
         <div class="lesson-title">🔑 MCP &amp; API-Keys</div>
         <p class="muted" style="font-size:13px">Für KI-Agenten (Model Context Protocol). Endpunkt: <code>/mcp</code> – Key nur einmal sichtbar, jederzeit widerrufbar.</p>
@@ -289,7 +196,13 @@
         </div>
         <div id="pwMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
       </div>
-    </div>
+      <div class="card">
+        <div class="lesson-title">Freundeserver</div>
+        <p class="muted" style="font-size:13px">Admins verwalten die Liste auf der <a href="/static/admin.html">Admin-Seite</a>.</p>
+        <div id="friendMsg" class="muted" style="margin-top:8px"></div>
+        <div id="friendsList" style="margin-top:6px"></div>
+      </div>
+    </section>
   </div>
   <footer>MathQuest PoC · API: <code>/api/v1/…</code> · Föderation: <code>/api/v1/federation/export</code></footer>
 </div>
@@ -357,75 +270,239 @@ async function refreshAll() {
   }
 }
 
+let ACTIVE_KIND = null;
+let FLASH = null;
+const KIND_ICONS = { warmup: "🧠", equation: "✏️", challenge: "🔥", mission: "🚀", practice: "✏️" };
+const KIND_HINTS = {
+  warmup: "Kopfrechnen – 5 Aufgaben",
+  equation: "Gleichung nach x auflösen – 3 Aufgaben",
+  challenge: "Über deinem Level. Scheitern ist erlaubt, Erklärung kommt danach.",
+  mission: "Tagesmission – optional, zählt nicht für Streak, gibt extra Punkte.",
+  practice: "Bonus-Übungsaufgabe – zählt nicht für Streak oder Punkte.",
+};
+const BOARD_KINDS = ["equation", "challenge", "mission", "practice"];
+
 function render(me, daily) {
   $("sPoints").textContent = me.points;
   $("sStreak").textContent = me.streak + " 🔥";
   $("sAccuracy").textContent = me.accuracy == null ? "–" : me.accuracy + " %";
   $("sLevels").textContent = me.levels.warmup + "/" + me.levels.equation + "/" + me.levels.challenge;
   $("sConfirmed").textContent = (me.confirmed_points || 0) + (me.pending_points ? " (+" + me.pending_points + " offen)" : "");
+  const isAdmin = !!(me.user && me.user.is_admin);
+  if ($("adminLink")) $("adminLink").classList.toggle("hidden", !isAdmin);
+  renderFlow(me, daily);
+  if (daily.day_complete) mood("Euler: „Tag geschafft – Streak " + daily.streak + " 🔥. Sehr schön.“");
+  else if ((daily.lessons || []).every(l => l.status === "done")) mood("Euler: „Alles erledigt für heute. Ich bin beeindruckt.“");
+  else mood("Euler: „Heute warten die nächsten Aufgaben – Schritt für Schritt.“");
+}
 
-  const icons = { warmup: "🧠", equation: "✏️", challenge: "🔥", mission: "🚀" };
-  const hints = {
-    warmup: "Kopfrechnen – 5 Aufgaben",
-    equation: "Gleichung nach x auflösen – 3 Aufgaben",
-    challenge: "Über deinem Level. Scheitern ist erlaubt, Erklärung kommt danach.",
-    mission: "Tagesmission – optional, zählt nicht für Streak, gibt extra Punkte.",
-  };
-  const box = $("lessons");
-  box.innerHTML = "";
-  daily.lessons.forEach((lesson) => {
-    const el = document.createElement("div");
-    el.className = "card lesson";
-    const dots = lesson.tasks.map((t) => {
-      const cls = !t.answered ? "" : (t.correct ? "done" : "miss");
-      return `<div class="dot ${cls}"></div>`;
-    }).join("");
-    let html = `
+function nextOpenKind(daily) {
+  const l = (daily.lessons || []).find((x) => x.status !== "done");
+  return l ? l.kind : null;
+}
+
+function setActiveKind(kind) {
+  ACTIVE_KIND = kind;
+  if (STATE) renderFlow(STATE.me, STATE.daily);
+  const st = $("flowStage");
+  if (st) st.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function renderFlow(me, daily) {
+  const chips = $("flowChips");
+  if (!chips) return;
+  const lessons = daily.lessons || [];
+  if (!ACTIVE_KIND) ACTIVE_KIND = nextOpenKind(daily) || "done";
+  if (ACTIVE_KIND !== "done" && ACTIVE_KIND !== "practice" && !lessons.some((l) => l.kind === ACTIVE_KIND)) {
+    ACTIVE_KIND = nextOpenKind(daily) || "done";
+  }
+  if (ACTIVE_KIND === "practice" && !daily.practice) ACTIVE_KIND = nextOpenKind(daily) || "done";
+
+  let chipHtml = "";
+  lessons.forEach((l) => {
+    const cls = l.status === "done" ? "done" : "";
+    chipHtml += `<button class="chip ${cls} ${ACTIVE_KIND === l.kind ? "current" : ""}" onclick="setActiveKind('${l.kind}')">${KIND_ICONS[l.kind] || "✏️"} ${escapeHtml(l.label || l.kind)}<span class="st">${l.status === "done" ? "✅" : (l.done + "/" + l.total)}</span></button>`;
+  });
+  const p = daily.practice;
+  chipHtml += `<button class="chip ${ACTIVE_KIND === "practice" ? "current" : ""}" onclick="openExtra()">✏️ Extra<span class="st">${p ? (p.status === "done" ? "✅" : p.done + "/" + p.total) : "＋"}</span></button>`;
+  chips.innerHTML = chipHtml;
+
+  const stage = $("flowStage");
+  let html = "";
+  if (FLASH) {
+    if (FLASH.svg) html += `<div class="card">${FLASH.svg}</div>`;
+    if (FLASH.cert) html += `<div class="card ok">🎖️ ${escapeHtml(FLASH.cert)}</div>`;
+    FLASH = null;
+  }
+  if (ACTIVE_KIND === "done") {
+    html += `<div class="card lesson flow-card">
+      <div class="lesson-title">🎉 Tag geschafft!</div>
+      <p class="muted">Streak ${daily.streak} 🔥 · ${daily.points} Punkte</p>
+      <div class="row"><button class="small" onclick="openExtra()">✏️ Noch eine Aufgabe üben</button></div>
+    </div>` + reviewHtml(lessons);
+  } else if (ACTIVE_KIND === "practice") {
+    html += stageLessonHtml(daily.practice, lessons);
+  } else {
+    html += stageLessonHtml(lessons.find((l) => l.kind === ACTIVE_KIND), lessons);
+  }
+  stage.innerHTML = html;
+  const activeLesson = ACTIVE_KIND === "practice" ? daily.practice : lessons.find((l) => l.kind === ACTIVE_KIND);
+  if (activeLesson && BOARD_KINDS.includes(activeLesson.kind) && activeLesson.tasks.some((t) => !t.answered)) {
+    setUpWhiteboard(activeLesson.id);
+  }
+}
+
+function reviewHtml(lessons) {
+  return `<div class="card">` + lessons.map((l) =>
+    `<div class="muted" style="font-size:13px;margin:3px 0">${KIND_ICONS[l.kind] || "✏️"} <b>${escapeHtml(l.label || l.kind)}</b> – ${l.status === "done" ? "✅ " + l.points_awarded + " P" : l.done + "/" + l.total + " erledigt"}</div>`
+  ).join("") + `</div>`;
+}
+
+function stageLessonHtml(lesson, lessons) {
+  if (!lesson) return `<div class="card"><div class="muted">Nichts zu tun.</div></div>`;
+  const isPrac = lesson.kind === "practice";
+  const icons = KIND_ICONS, hints = KIND_HINTS;
+  const dots = lesson.tasks.map((t) => {
+    const cls = !t.answered ? "" : (t.correct ? "done" : "miss");
+    return `<div class="dot ${cls}"></div>`;
+  }).join("");
+  let html = `<div class="card lesson flow-card">
       <div class="lesson-head">
         <div class="lesson-title">${icons[lesson.kind] || "✏️"} ${lesson.label || lesson.kind} <span class="pill">Level ${lesson.level}</span></div>
         <div class="dots">${dots}</div>
       </div>
       <div class="muted" style="font-size:13px">${hints[lesson.kind] || ""}</div>`;
-    if (lesson.status === "done") {
-      html += `<div class="ok">✅ Erledigt · +${lesson.points_awarded} Punkte</div>`;
-      if (lesson.kind === "warmup" || lesson.kind === "equation") {
-        const fb = lesson.feedback;
-        const fbLabel = { easy: 'zu leicht', ok: 'genau richtig', hard: 'zu schwer' }[fb];
-        html += `<div class="feedback">
-          <button class="ghost small ${fb === 'easy' ? 'active' : ''}" aria-pressed="${fb === 'easy'}" onclick="feedback('${lesson.id}','easy')">Zu leicht</button>
-          <button class="ghost small ${fb === 'ok' ? 'active' : ''}" aria-pressed="${fb === 'ok'}" onclick="feedback('${lesson.id}','ok')">Genau richtig</button>
-          <button class="ghost small ${fb === 'hard' ? 'active' : ''}" aria-pressed="${fb === 'hard'}" onclick="feedback('${lesson.id}','hard')">Zu schwer</button>
-        </div>
-        <div class="muted" style="font-size:13px">${fb ? '✓ Gespeichert: <b>' + fbLabel + '</b> – morgen Level ' + lesson.next_level + ' in dieser Einheit.' : 'Wie war diese Einheit? Tippe – wir passen das Level für morgen an.'}</div>`;
-      }
+  if (lesson.status === "done") {
+    html += `<div class="ok">✅ Erledigt · +${lesson.points_awarded} Punkte</div>`;
+    if (lesson.kind === "warmup" || lesson.kind === "equation") {
+      const fb = lesson.feedback;
+      const fbLabel = { easy: 'zu leicht', ok: 'genau richtig', hard: 'zu schwer' }[fb];
+      html += `<div class="feedback">
+        <button class="ghost small ${fb === 'easy' ? 'active' : ''}" aria-pressed="${fb === 'easy'}" onclick="feedback('${lesson.id}','easy')">Zu leicht</button>
+        <button class="ghost small ${fb === 'ok' ? 'active' : ''}" aria-pressed="${fb === 'ok'}" onclick="feedback('${lesson.id}','ok')">Genau richtig</button>
+        <button class="ghost small ${fb === 'hard' ? 'active' : ''}" aria-pressed="${fb === 'hard'}" onclick="feedback('${lesson.id}','hard')">Zu schwer</button>
+      </div>
+      <div class="muted" style="font-size:13px">${fb ? '✓ Gespeichert: <b>' + fbLabel + '</b> – morgen Level ' + lesson.next_level + ' in dieser Einheit.' : 'Wie war diese Einheit? Tippe – wir passen das Level für morgen an.'}</div>`;
     }
-    // answered tasks with explanations
-    lesson.tasks.filter(t => t.answered).forEach((t) => {
-      html += `<div class="muted" style="font-size:13px">Aufgabe ${t.seq}: ${escapeHtml(t.prompt)}</div>
-               <div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'} – deine Antwort: ${escapeHtml(t.user_answer || '')}${t.answer ? ' (richtig: ' + escapeHtml(t.answer) + ')' : ''}</div>`;
-      if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
-      if (t.why) html += `<div class="muted" style="font-size:12px">💡 Wofür du das brauchst: ${escapeHtml(t.why)}</div>`;
-    });
-    const open = lesson.tasks.find(t => !t.answered);
-    if (open) {
-      html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
-        <div class="row" style="align-items:center">
-          <input id="ans-${lesson.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${lesson.id}')">
-          <button onclick="submit('${lesson.id}')">Abgeben</button>
-          <span class="muted" style="font-size:13px">Aufgabe ${open.seq}/${lesson.tasks.length}</span>
+  }
+  lesson.tasks.filter(t => t.answered).forEach((t) => {
+    html += `<div class="muted" style="font-size:13px">Aufgabe ${t.seq}: ${escapeHtml(t.prompt)}</div>
+             <div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'} – deine Antwort: ${escapeHtml(t.user_answer || '')}${t.answer ? ' (richtig: ' + escapeHtml(t.answer) + ')' : ''}</div>`;
+    if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
+    if (t.why) html += `<div class="muted" style="font-size:12px">💡 Wofür du das brauchst: ${escapeHtml(t.why)}</div>`;
+  });
+  const open = lesson.tasks.find(t => !t.answered);
+  if (open) {
+    html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
+      <div class="row" style="align-items:center">
+        <input id="ans-${lesson.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${lesson.id}')">
+        <button onclick="submit('${lesson.id}')">Abgeben</button>
+        <span class="muted" style="font-size:13px">Aufgabe ${open.seq}/${lesson.tasks.length}</span>
+      </div>`;
+    if (BOARD_KINDS.includes(lesson.kind)) {
+      const hasBoard = !!localStorage.getItem(wbKey(lesson.id));
+      html += `<div class="row" style="margin-top:8px"><button class="ghost small" id="boardToggle" onclick="toggleBoard('${lesson.id}')">✏️ Notizbrett${hasBoard ? " (gespeichert)" : ""}</button></div>
+        <div id="boardWrap" class="board-wrap hidden">
+          <div class="wb-tools">
+            <button class="wb-swatch" style="background:#e8eefc" title="Weiß" onclick="wbColor('#e8eefc')"></button>
+            <button class="wb-swatch" style="background:#7cf0b4" title="Grün" onclick="wbColor('#7cf0b4')"></button>
+            <button class="wb-swatch" style="background:#ffc857" title="Gelb" onclick="wbColor('#ffc857')"></button>
+            <button class="ghost small" onclick="wbClear()">Leeren</button>
+            <span class="muted" style="font-size:12px">Mit Finger/Stift schreiben – wird lokal gespeichert.</span>
+          </div>
+          <canvas id="wbCanvas" class="whiteboard" width="1000" height="400"></canvas>
         </div>`;
     }
-    el.innerHTML = html;
-    box.appendChild(el);
-  });
-
-  renderPractice(daily.practice);
-  if (me.user && me.user.is_admin) loadAdmin();
-  if (daily.day_complete) mood("Euler: „Tag geschafft – Streak " + daily.streak + " 🔥. Sehr schön.“");
-  else if (daily.lessons.every(l => l.status === "done")) mood("Euler: „Alles erledigt für heute. Ich bin beeindruckt.“");
-  else mood("Euler: „Heute warten 3 Einheiten. Fang mit dem Aufwärmen an.“");
+  } else if (lesson.status === "done") {
+    if (isPrac) {
+      html += `<div class="next-row"><button class="small" onclick="practiceNew()">Noch eine Aufgabe</button></div>`;
+    } else {
+      const nxt = (lessons || []).find((l) => l.kind !== lesson.kind && l.status !== "done");
+      if (nxt) html += `<div class="next-row"><button class="small" onclick="setActiveKind('${nxt.kind}')">Weiter → ${escapeHtml(nxt.label)}</button></div>`;
+      else html += `<div class="next-row"><button class="small" onclick="setActiveKind('done')">Fertig – Tagesübersicht →</button></div>`;
+    }
+  }
+  html += `</div>`;
+  return html;
 }
 
+async function openExtra() {
+  if (STATE && STATE.daily && STATE.daily.practice) { setActiveKind("practice"); return; }
+  await practiceNew();
+}
+
+// ---------------------------------------------------------------- whiteboard
+let WB = { key: null, canvas: null, ctx: null, strokes: [], cur: null, color: "#e8eefc", drawing: false };
+
+function wbKey(lessonId) { return "mq_wb_" + lessonId; }
+
+function wbLoad(key) {
+  try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+
+function toggleBoard(lessonId) {
+  const wrap = $("boardWrap");
+  if (!wrap) return;
+  wrap.classList.toggle("hidden");
+  if (!wrap.classList.contains("hidden")) setUpWhiteboard(lessonId);
+}
+
+function setUpWhiteboard(lessonId) {
+  const canvas = $("wbCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  WB = { key: wbKey(lessonId), canvas, ctx, strokes: wbLoad(wbKey(lessonId)), cur: null, color: WB.color || "#e8eefc", drawing: false };
+  const pt = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) * (canvas.width / Math.max(1, r.width)), (e.clientY - r.top) * (canvas.height / Math.max(1, r.height))];
+  };
+  canvas.onpointerdown = (e) => { e.preventDefault(); if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId); WB.drawing = true; WB.cur = [pt(e)]; wbRedraw(); };
+  canvas.onpointermove = (e) => { if (!WB.drawing) return; e.preventDefault(); WB.cur.push(pt(e)); wbRedraw(); };
+  const end = () => {
+    if (!WB.drawing) return;
+    WB.drawing = false;
+    if (WB.cur && WB.cur.length > 1) WB.strokes.push({ c: WB.color, p: WB.cur });
+    WB.cur = null;
+    try { localStorage.setItem(WB.key, JSON.stringify(WB.strokes)); } catch (e) {}
+    wbRedraw();
+  };
+  canvas.onpointerup = end; canvas.onpointercancel = end; canvas.onpointerleave = end;
+  wbRedraw();
+}
+
+function wbRedraw() {
+  const ctx = WB.ctx, canvas = WB.canvas;
+  if (!ctx || !canvas) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const draw = (pts, color) => {
+    if (!pts || pts.length < 2) return;
+    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  };
+  (WB.strokes || []).forEach((s) => draw(s.p, s.c || "#e8eefc"));
+  if (WB.cur) draw(WB.cur, WB.color);
+}
+
+function wbColor(c) { WB.color = c; }
+function wbClear() {
+  WB.strokes = []; WB.cur = null;
+  if (WB.key) { try { localStorage.removeItem(WB.key); } catch (e) {} }
+  wbRedraw();
+}
+
+function showTab(name) {
+  ["ueben", "fortschritt", "lernen", "konto"].forEach((t) => {
+    const pane = $("tab" + t.charAt(0).toUpperCase() + t.slice(1));
+    if (pane) pane.classList.toggle("active", t === name);
+    const nav = $("nav" + t.charAt(0).toUpperCase() + t.slice(1));
+    if (nav) nav.classList.toggle("active", t === name);
+  });
+  if (name === "fortschritt") { loadLeaderboard(); loadValidators(); loadLedger(); loadExtras(); }
+  if (name === "lernen") loadExtras();
+  if (name === "konto") { loadKeys(); loadFriends(); }
+}
 function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -444,20 +521,9 @@ async function submit(lessonId) {
     } else {
       msg = "Euler: „Nicht ganz. Richtig wäre: " + res.expected + ". Schau dir den Rechenweg an.“";
     }
+    FLASH = { svg: res.outcome_svg || null, cert: (res.certificate && res.certificate.text) || null };
     await refreshAll();
     mood(res.outcome ? res.outcome : msg);
-    if (res.outcome_svg) {
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML = res.outcome_svg;
-      $("lessons").prepend(card);
-    }
-    if (res.certificate && res.certificate.text) {
-      const c = document.createElement("div");
-      c.className = "card ok";
-      c.textContent = "🎖️ " + res.certificate.text;
-      $("lessons").prepend(c);
-    }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
   }
@@ -469,18 +535,6 @@ async function feedback(lessonId, fb) {
     const msg = "Euler: „Notiert – morgen Level " + res.next_level + " in dieser Einheit.“";
     await refreshAll();
     mood(res.outcome ? res.outcome : msg);
-    if (res.outcome_svg) {
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML = res.outcome_svg;
-      $("lessons").prepend(card);
-    }
-    if (res.certificate && res.certificate.text) {
-      const c = document.createElement("div");
-      c.className = "card ok";
-      c.textContent = "🎖️ " + res.certificate.text;
-      $("lessons").prepend(c);
-    }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
   }
@@ -520,25 +574,12 @@ async function loadLedger() {
 async function loadFriends() {
   try {
     const data = await api("/friends");
-    const isAdmin = !!(STATE && STATE.me && STATE.me.user && STATE.me.user.is_admin);
-    if ($("friendAddBox")) $("friendAddBox").classList.toggle("hidden", !isAdmin);
-    $("friendsList").innerHTML = (data.friends || []).map(f => {
-      if (!isAdmin) return `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)}</div>`;
-      return `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)} – <code>${escapeHtml(f.url)}</code>${f.last_error ? ' <span class="bad" title="' + escapeHtml(f.last_error) + '">Fehler</span>' : (f.last_seen ? ' <span class="ok">ok</span>' : '')} <button class="ghost small" data-remove-url="${escapeHtml(f.url)}">Entfernen</button></div>`;
-    }).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
-    $("friendsList").querySelectorAll("button[data-remove-url]").forEach((b) => {
-      b.onclick = () => removeFriend(b.dataset.removeUrl);
-    });
+    const list = $("friendsList");
+    if (!list) return;
+    list.innerHTML = (data.friends || []).map(f =>
+      `<div class="muted" style="font-size:13px;margin-bottom:4px">• ${escapeHtml(f.name)}${f.url ? " – <code>" + escapeHtml(f.url) + "</code>" : ""}</div>`
+    ).join("") || `<div class="muted" style="font-size:13px">Noch keine Freundeserver.</div>`;
   } catch (e) { /* ignore */ }
-}
-
-async function removeFriend(url) {
-  if (!confirm("Freundeserver entfernen? " + url)) return;
-  try {
-    await api("/friends/remove", { method: "POST", body: JSON.stringify({ url }) });
-    await loadFriends();
-    loadLeaderboard();
-  } catch (e) { $("friendMsg").textContent = e.message; }
 }
 
 async function logout() {
@@ -556,127 +597,6 @@ async function changePassword() {
 }
 
 
-
-async function loadAdmin() {
-  try {
-    const data = await api("/admin/users");
-    $("adminCard").classList.remove("hidden");
-    $("adminUsers").innerHTML = (data.users || []).map(u => {
-      const info = `${u.points} P · 🔥${u.streak} · ${u.lessons} Lektionen · ${u.receipts} Belege${u.active_api_keys ? " · " + u.active_api_keys + " Key(s)" : ""}`;
-      const safe = escapeHtml(u.username);
-      const ops = u.deleted
-        ? `<button class="ghost small" data-act="restore" data-user="${safe}">Wiederherstellen</button>`
-        : `<button class="ghost small" data-act="rename" data-user="${safe}">Umbenennen</button>
-           <button class="ghost small" data-act="password" data-user="${safe}">PW setzen</button>
-           <button class="ghost small" data-act="delete" data-user="${safe}">Löschen</button>`;
-      return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)">
-        <b>${escapeHtml(u.username)}</b>${u.deleted ? ` <span class="bad">gelöscht</span>` : ""}
-        <span class="muted" style="font-size:13px">${info}</span>
-        <span style="margin-left:auto">${ops}</span>
-      </div>`;
-    }).join("") || `<div class="muted">Keine Benutzer.</div>`;
-    $("adminUsers").querySelectorAll("button[data-act]").forEach((b) => {
-      b.onclick = () => {
-        const name = b.dataset.user;
-        if (b.dataset.act === "rename") adminRename(name);
-        else if (b.dataset.act === "delete") adminDelete(name);
-        else if (b.dataset.act === "password") adminSetPassword(name);
-        else if (b.dataset.act === "restore") adminRestore(name);
-      };
-    });
-    loadBackups();
-    loadAudit();
-  } catch (e) {
-    if (String(e.message).includes("Admin")) $("adminCard").classList.add("hidden");
-  }
-}
-
-async function loadBackups() {
-  try {
-    const data = await api("/admin/backups");
-    $("backupsList").innerHTML = (data.backups || []).map(b =>
-      `<div style="margin-bottom:4px">• <a href="#" onclick="downloadBackup('${escapeHtml(b.name)}');return false">${escapeHtml(b.name)}</a> <span class="muted">(${Math.round(b.size / 1024)} KB · ${new Date(b.created_at * 1000).toLocaleString("de-DE")})</span></div>`
-    ).join("") || `<div class="muted">Noch keine Backups (Auto-Backup 1×/Tag).</div>`;
-    const fed = await api("/admin/federation");
-    $("fedEnabled").checked = !!fed.enabled;
-  } catch (e) { /* ignore */ }
-}
-
-async function loadAudit() {
-  try {
-    const data = await api("/admin/audit");
-    $("auditList").innerHTML = (data.audit || []).slice(0, 25).map(a =>
-      `<div style="font-size:12px">${new Date(a.at * 1000).toLocaleString("de-DE")} · <b>${escapeHtml(a.actor)}</b> ${escapeHtml(a.action)}${a.detail ? " · " + escapeHtml(a.detail) : ""}</div>`
-    ).join("") || `<div class="muted">Noch keine Einträge.</div>`;
-  } catch (e) { /* ignore */ }
-}
-
-async function adminBackup() {
-  try {
-    const res = await api("/admin/backup", { method: "POST", body: "{}" });
-    $("adminMsg").textContent = "Backup erstellt: " + res.backup.name + " (" + Math.round(res.backup.size / 1024) + " KB)";
-    loadBackups();
-    loadAudit();
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function downloadBackup(name) {
-  try {
-    const res = await fetch(API + "/admin/backups/" + encodeURIComponent(name), { headers: { Authorization: "Bearer " + TOKEN } });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function adminFederation() {
-  try {
-    await api("/admin/federation", { method: "POST", body: JSON.stringify({ enabled: $("fedEnabled").checked }) });
-    $("adminMsg").textContent = "Föderation/Export: " + ($("fedEnabled").checked ? "öffentlich" : "privat");
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function adminSetPassword(name) {
-  const pw = prompt("Neues Passwort für „" + name + "“ (min. 4 Zeichen):", "");
-  if (pw === null || pw.length < 4) return;
-  try {
-    await api("/admin/users/" + encodeURIComponent(name) + "/password", { method: "POST", body: JSON.stringify({ password: pw }) });
-    $("adminMsg").textContent = "„" + name + "“: neues Passwort gesetzt, alte Sitzungen abgemeldet.";
-    loadAudit();
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function adminDelete(name) {
-  const confirmName = prompt("Zum Löschen den Benutzernamen wiederholen:", "");
-  if (confirmName === null) return;
-  try {
-    const res = await api("/admin/users/" + encodeURIComponent(name) + "/delete", { method: "POST", body: JSON.stringify({ confirm: confirmName }) });
-    $("adminMsg").textContent = res.mode === "hard" ? "„" + name + "“ gelöscht (" + res.lessons_removed + " Lektionen entfernt)."
-      : "„" + name + "“ soft-deleted (" + res.kept_receipts + " Belege bleiben in der Hash-Kette).";
-    await refreshAll();
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function adminRename(name) {
-  const newName = prompt("Neuer Benutzername für „" + name + "“:", name);
-  if (newName === null || newName.trim() === "" || newName === name) return;
-  try {
-    await api("/admin/users/" + encodeURIComponent(name) + "/rename", { method: "POST", body: JSON.stringify({ new_username: newName.trim() }) });
-    $("adminMsg").textContent = "„" + name + "“ → „" + newName.trim() + "“ umbenannt (alte Belege behalten den alten Namen im Text).";
-    await refreshAll();
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
-
-async function adminRestore(name) {
-  try {
-    const res = await api("/admin/users/" + encodeURIComponent(name) + "/restore", { method: "POST", body: "{}" });
-    $("adminMsg").textContent = res.restored ? "„" + name + "“ wiederhergestellt – neu einloggen (Keys bleiben widerrufen)." : "War nicht gelöscht.";
-    await refreshAll();
-  } catch (e) { $("adminMsg").textContent = e.message; }
-}
 
 async function loadKeys() {
   try {
@@ -721,20 +641,6 @@ async function revokeKey(id) {
     $("keyMsg").textContent = "Key widerrufen.";
     await loadKeys();
   } catch (e) { $("keyMsg").textContent = e.message; }
-}
-
-async function addFriend() {
-  try {
-    const name = $("friendName").value.trim();
-    const url = $("friendUrl").value.trim();
-    await api("/friends", { method: "POST", body: JSON.stringify({ name, url }) });
-    $("friendName").value = ""; $("friendUrl").value = "";
-    $("friendMsg").textContent = "Hinzugefügt.";
-    loadFriends();
-    loadLeaderboard();
-  } catch (e) {
-    $("friendMsg").textContent = e.message;
-  }
 }
 
 api("/node").then((n) => {
@@ -797,40 +703,10 @@ function setupOnlineBanner() {
 
 
 
-function renderPractice(p) {
-  const box = $("practiceCard");
-  if (!box) return;
-  if (!p) {
-    box.innerHTML = `<div class="card"><b>✏️ Lust auf mehr?</b>
-      <div class="muted" style="font-size:13px;margin:6px 0">Zusätzliche Übungsaufgabe – zählt nicht für Streak oder Punkte.</div>
-      <button class="small" onclick="practiceNew()">Neue Aufgabe generieren</button></div>`;
-    return;
-  }
-  const open = (p.tasks || []).find((t) => !t.answered);
-  let html = `<div class="card lesson"><div class="lesson-head"><div class="lesson-title">✏️ ${escapeHtml(p.label || "Übungsaufgabe")} <span class="pill">Level ${p.level}</span></div></div>`;
-  if (open) {
-    html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
-      <div class="row"><input id="ans-${p.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${p.id}')">
-      <button onclick="submit('${p.id}')">Abgeben</button></div>`;
-  } else {
-    (p.tasks || []).filter((t) => t.answered).forEach((t) => {
-      html += `<div class="${t.correct ? 'ok' : 'bad'}" style="font-size:14px">${t.correct ? '✅ richtig' : '❌ falsch'}${t.answer ? ' – richtig wäre: ' + escapeHtml(t.answer) : ''}</div>`;
-      if (t.explanation) html += `<div class="exp">${escapeHtml(t.explanation)}</div>`;
-      if (t.why) html += `<div class="muted" style="font-size:12px">💡 Wofür du das brauchst: ${escapeHtml(t.why)}</div>`;
-    });
-    html += `<div class="row" style="margin-top:8px"><button class="small" onclick="practiceNew()">Noch eine Aufgabe</button></div>`;
-  }
-  html += `</div>`;
-  box.innerHTML = html;
-}
-
 async function practiceNew() {
-  try { await api("/practice", { method: "POST", body: "{}" }); await refreshAll(); }
+  try { await api("/practice", { method: "POST", body: "{}" }); ACTIVE_KIND = "practice"; await refreshAll(); }
   catch (e) { mood("Euler: „" + e.message + "“"); }
 }
-
-// ---------------------------------------------------------------- enhancements (#7-#19)
-let BLITZ = null;
 
 async function loadExtras() {
   try { renderHeatmap(await api("/stats/history?days=84")); } catch (e) {}
