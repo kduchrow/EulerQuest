@@ -109,6 +109,9 @@
       <div class="stat"><span>Quote</span><b id="sAccuracy">–</b></div>
       <div class="stat"><span>Level</span><b id="sLevels">–</b></div>
       <div class="stat"><span>Bestätigt</span><b id="sConfirmed">–</b></div>
+      <div class="stat stat-growth" onclick="openGrowth()" title="Dein Geometrium – Tag &amp; bestätigte Validierungen lassen es wachsen">
+        <span>Geometrium</span><div id="growthIcon" class="growth-icon"></div>
+      </div>
     </div>
 
     <div class="bubble" id="eulerBubble">Euler: „Bereit für heute?“</div>
@@ -326,6 +329,8 @@ async function refreshAll() {
     render(me, daily);
     loadPrefs();
     loadRelay();
+    loadGrowth({ news: !GROWTH_BOOTED });
+    GROWTH_BOOTED = true;
     loadFriends();
     loadLeaderboard();
     loadKeys();
@@ -1038,6 +1043,384 @@ async function addRelayFriend(serverId, name) {
   }
 }
 
+// ---------------------------------------------------------------- growth / "Geometrium" (#50)
+let GROWTH = null;
+let GROWTH_BOOTED = false;
+
+function gHash(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function gRng(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const G_PALETTES = [
+  ["#eaf4ff", "#7cc8ff", "#4a78ff"], ["#f3e8ff", "#b18bff", "#6a5cff"],
+  ["#d6fffb", "#ff5ad6", "#6bff8e"], ["#aef7e6", "#2fa9a8", "#2a4d8f"],
+  ["#fff0c2", "#ffc857", "#ff7a59"], ["#fff3c4", "#ff9f43", "#e03131"],
+  ["#ffe3f1", "#c78bff", "#5c7cff"], ["#c8f7ff", "#39b8d8", "#2346a8"],
+  ["#e8ffd6", "#7ccf6a", "#1f7a5c"], ["#ffffff", "#ffc4dd", "#b8b5ff"],
+];
+function gHex(h) { const s = h.replace("#", ""); return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)]; }
+function gMix(a, b, t) { t = Math.max(0, Math.min(1, t)); return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)]; }
+function gShade(c, f) { return f >= 0 ? gMix(c, [255, 255, 255], f) : gMix(c, [0, 0, 0], -f); }
+function gFill(c, a) { return 'fill="rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')" fill-opacity="' + (a == null ? 1 : Math.max(0, Math.min(1, a))) + '"'; }
+function gPts(pts) { return pts.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "); }
+function gPoly(pts, c, alpha, stroke, sw) {
+  return '<polygon points="' + gPts(pts) + '" ' + gFill(c, alpha) +
+    (stroke ? ' stroke="rgb(' + stroke[0] + ',' + stroke[1] + ',' + stroke[2] + ')" stroke-opacity="' + (stroke[3] == null ? 0.5 : stroke[3]) + '" stroke-width="' + (sw || 1) + '"' : "") + '/>';
+}
+function gLine(pts, c, o, w) { return '<polyline points="' + gPts(pts) + '" fill="none" stroke="rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')" stroke-opacity="' + o + '" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"/>'; }
+function gCircle(x, y, r, c, o, stroke, sw) { return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + r.toFixed(1) + '" ' + gFill(c, o) + (stroke ? ' stroke="rgb(' + stroke[0] + ',' + stroke[1] + ',' + stroke[2] + ')" stroke-opacity="' + (stroke[3] == null ? 0.4 : stroke[3]) + '" stroke-width="' + (sw || 1) + '"' : "") + '/>'; }
+
+function growthParams(runSeed) {
+  const r = gRng(gHash("mq-growth|" + runSeed));
+  const family = r() < 0.22 ? "bloom" : "crystal";
+  const pal = G_PALETTES[Math.floor(r() * G_PALETTES.length)].map(gHex);
+  const k = [4, 5, 6, 6, 6, 8][Math.floor(r() * 6)];
+  const delta = (Math.PI / k) * (1.35 + r() * 0.35);
+  const branchK = 0.36 + r() * 0.14;
+  const branchW = 0.030 + r() * 0.018;
+  const facet = ["kite", "petal", "needle", "diamond", "leaf"][Math.floor(r() * 5)];
+  const core = ["kstar", "star", "flower", "ring"][Math.floor(r() * 4)];
+  const ringRot = r() * Math.PI / k;
+  return { family: family, pal: pal, k: k, delta: delta, branchK: branchK, branchW: branchW, facet: facet, core: core, ringRot: ringRot };
+}
+function growthRadius(n) { return 430 * (0.34 + 0.66 * Math.pow(Math.min(1, n / 200), 0.42)); }
+
+function gFacet(x0, y0, ang, L, w, col, alpha, style) {
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  function T(px, py) { return [x0 + px * ca - py * sa, y0 + px * sa + py * ca]; }
+  let outline, hi;
+  if (style === "petal") {
+    outline = [[0, 0], [0.18 * L, -0.55 * w], [0.52 * L, -w], [0.84 * L, -0.55 * w], [L, 0], [0.84 * L, 0.55 * w], [0.52 * L, w], [0.18 * L, 0.55 * w]];
+    hi = [[0, 0], [0.18 * L, -0.55 * w], [0.52 * L, -w], [0.84 * L, -0.55 * w], [L, 0]];
+  } else if (style === "leaf") {
+    outline = [[0, 0], [0.28 * L, -0.85 * w], [0.62 * L, -1.05 * w], [0.9 * L, -0.4 * w], [L, 0], [0.9 * L, 0.18 * w], [0.62 * L, 0.42 * w], [0.28 * L, 0.32 * w]];
+    hi = [[0, 0], [0.28 * L, -0.85 * w], [0.62 * L, -1.05 * w], [0.9 * L, -0.4 * w], [L, 0]];
+  } else {
+    if (style === "needle") { L *= 1.16; w *= 0.42; }
+    else if (style === "diamond") { L *= 0.80; w *= 1.45; }
+    outline = [[0, 0], [0.36 * L, -w], [L, 0], [0.36 * L, w]];
+    hi = [[0, 0], [0.36 * L, -w], [L, 0]];
+  }
+  return gPoly(outline.map(function (p) { return T(p[0], p[1]); }), gShade(col, -0.15), alpha / 255) +
+    gPoly(hi.map(function (p) { return T(p[0], p[1]); }), gShade(col, 0.17), alpha / 255) +
+    gLine([T(0, 0), T(L, 0)], gShade(col, 0.5), 0.4, 0.7);
+}
+
+function gStar(cx, cy, r, rot, points, col, alpha) {
+  const outer = [], inner = [];
+  for (let i = 0; i < points * 2; i++) {
+    const a = rot + Math.PI * i / points, rr = i % 2 === 0 ? r : r * 0.44;
+    const px = cx + rr * Math.cos(a), py = cy + rr * Math.sin(a);
+    outer.push([px, py]);
+    const ri = i % 2 === 0 ? r * 0.55 : r * 0.22;
+    inner.push([cx + ri * Math.cos(a), cy + ri * Math.sin(a)]);
+  }
+  return gPoly(outer, col, alpha) + gPoly(inner, gShade(col, 0.3), alpha);
+}
+
+function gCrystal(p, runSeed, kinds, opts) {
+  opts = opts || {};
+  const part = [];
+  const n = kinds.length, k = p.k, cx = 500, cy = 500;
+  const R = growthRadius(n), coreR = R * (0.18 + 0.03 * Math.min(1, n / 200));
+  const pal = p.pal;
+  function grad(t) { t = Math.max(0, Math.min(1, t)); return t < 0.5 ? gMix(pal[0], pal[1], t * 2) : gMix(pal[1], pal[2], (t - 0.5) * 2); }
+  function pol(r, a) { return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
+  const ax0 = -Math.PI / 2;
+  const axes = []; for (let i = 0; i < k; i++) axes.push(ax0 + 2 * Math.PI * i / k);
+  const gr = gRng(gHash("mq-geo|" + runSeed));
+
+  // glow
+  if (!opts.icon) {
+    part.push(gCircle(cx, cy, R * 0.62, grad(0.5), 0.05));
+    part.push(gCircle(cx, cy, R * 0.42, grad(0.55), 0.07));
+  }
+  // guide rings
+  [0.55, 0.78, 1.0].forEach(function (fr) {
+    part.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + (R * fr).toFixed(1) + '" fill="none" stroke="rgb(170,180,255)" stroke-opacity="' + (n < 100 ? 0.07 : 0.11) + '" stroke-width="1.2"/>');
+  });
+  // rays
+  if (n >= 40 && !opts.icon) {
+    const nr = n < 120 ? k * 2 : k * 4;
+    for (let i = 0; i < nr; i++) {
+      const a = ax0 + 2 * Math.PI * i / nr + (i % 2 ? Math.PI / nr : 0);
+      const rr = R * (n < 120 ? 1.1 : 1.22), wd = R * (i % 2 ? 0.035 : 0.014);
+      part.push(gPoly([[cx, cy], pol(rr, a - wd / rr), pol(rr, a + wd / rr)], pal[2], i % 2 ? 0.06 : 0.09));
+    }
+  }
+  // hairline spokes
+  if (n >= 50) {
+    for (let i = 0; i < k * 2; i++) {
+      const a = ax0 + Math.PI * i / k;
+      part.push(gLine([pol(R * 0.30, a), pol(R * (n < 150 ? 0.98 : 1.06), a)], gMix(pal[2], [200, 235, 255], 0.35), n < 150 ? 0.14 : 0.2, 0.7));
+    }
+  }
+  // milestone rings every 25 seeds
+  const ringCount = Math.floor(n / 25);
+  for (let i = 0; i < ringCount; i++) {
+    const fr = 0.30 + 0.64 * (i + 1) / ringCount, rr = R * fr;
+    const verts = []; for (let j = 0; j < k; j++) verts.push(pol(rr, ax0 + p.ringRot + 2 * Math.PI * j / k));
+    part.push(gLine(verts.concat([verts[0]]), gMix(pal[2], [200, 235, 255], 0.35), 0.17 + 0.03 * Math.min(i, 4), 0.9));
+    verts.forEach(function (v) { part.push(gCircle(v[0], v[1], n >= 100 ? 2.6 : 2, gShade(gMix(pal[2], [200, 235, 255], 0.35), 0.3), 0.55)); });
+  }
+  // outer satellites
+  if (n >= 100) {
+    const ns = n < 160 ? k : k * 2;
+    for (let i = 0; i < ns; i++) {
+      const a = ax0 + (i + 0.5) * 2 * Math.PI / ns;
+      const c = pol(R * (n < 160 ? 1.02 : 1.10), a);
+      const sr = R * (n < 160 ? 0.055 : 0.045) * (0.8 + 0.4 * gr());
+      part.push(gStar(c[0], c[1], sr, a, 6, gShade(pal[2], 0.25), 0.88));
+    }
+  }
+  // spines + branches
+  const tiers = n > 10 ? Math.min(28, Math.max(2, Math.round(3 + (n - 10) / 9))) : 3;
+  const spineIn = coreR * 0.72, spineOut = R * 0.985;
+  const tierRs = [];
+  for (let t = 0; t < tiers; t++) {
+    const f = 0.18 + 0.76 * (t / Math.max(1, tiers - 1));
+    const jitter = (t === 0 || t === tiers - 1) ? 0 : (gr() * 0.04 - 0.02);
+    tierRs.push(R * Math.min(0.955, Math.max(0.12, f + jitter)));
+  }
+  const wIn = R * 0.060 * (0.9 + 0.2 * (n / 200)), wMid = R * 0.040;
+  axes.forEach(function (a) {
+    [[-1, 0.20], [1, -0.16]].forEach(function (pair) {
+      const sgn = pair[0], light = pair[1], col = grad(0.22);
+      const pts = [pol(spineIn, a), pol(spineIn, a + sgn * (wIn / Math.max(1e-6, spineIn))), pol(R * 0.45, a + sgn * (wMid / Math.max(1e-6, R * 0.45))), pol(spineOut, a)];
+      part.push(gPoly(pts, gShade(col, light), 0.92));
+    });
+    part.push(gLine([pol(spineIn, a), pol(spineOut, a)], gShade(grad(0.2), 0.55), 0.55, 0.7));
+  });
+  for (let t = 0; t < tierRs.length; t++) {
+    const rt = tierRs[t], f = rt / R;
+    const L = R * p.branchK * (1 - 0.50 * f) * (0.88 + 0.24 * (((t * 7919) % 100) / 100));
+    const wd = R * p.branchW * (1 - 0.55 * f) * (0.85 + 0.3 * (((t * 104729) % 100) / 100));
+    const col = grad(0.12 + 0.88 * f);
+    axes.forEach(function (a) {
+      [-1, 1].forEach(function (sgn) {
+        const ang = a + sgn * p.delta, x0y0 = pol(rt, a), x0 = x0y0[0], y0 = x0y0[1];
+        part.push(gFacet(x0, y0, ang, L * 0.98, wd, col, 225, p.facet));
+        if (n >= 120) {
+          const tip = [x0 + L * 0.98 * Math.cos(ang), y0 + L * 0.98 * Math.sin(ang)];
+          part.push(gStar(tip[0], tip[1], Math.max(4, L * 0.075), ang, 4, gShade(pal[2], 0.35), 0.86));
+        }
+        if (n >= 60) {
+          [[0.46, 0.34, 0.55], [0.74, 0.24, 0.42]].forEach(function (dd) {
+            const bx = x0 + L * dd[0] * Math.cos(ang), by = y0 + L * dd[0] * Math.sin(ang);
+            [-1, 1].forEach(function (ds) {
+              part.push(gFacet(bx, by, ang + ds * (Math.PI / 3), L * dd[1], wd * dd[2], gMix(col, gMix(pal[2], [200, 235, 255], 0.35), 0.25), 200, "kite"));
+            });
+          });
+        }
+        if (n >= 150) {
+          const bx = x0 + L * 0.62 * Math.cos(ang), by = y0 + L * 0.62 * Math.sin(ang);
+          [-1, 1].forEach(function (ds) {
+            part.push(gFacet(bx, by, ang + ds * (Math.PI / 3) * 1.55, L * 0.16, wd * 0.30, gMix(col, gMix(pal[2], [200, 235, 255], 0.35), 0.45), 185, "needle"));
+          });
+        }
+      });
+    });
+  }
+  // lattice
+  if (n >= 100) {
+    for (let t = 1; t < tierRs.length; t += 2) {
+      const verts = axes.map(function (a) { return pol(tierRs[t], a + p.delta); });
+      part.push(gLine(verts.concat([verts[0]]), gMix(pal[2], [200, 235, 255], 0.35), 0.12, 0.7));
+    }
+  }
+  // tip crowns
+  axes.forEach(function (a) { const tip = pol(spineOut, a); part.push(gStar(tip[0], tip[1], R * (n < 100 ? 0.055 : 0.075), a, 6, gShade(pal[2], 0.25), 0.88)); });
+  // core
+  if (p.core === "flower") {
+    for (let i = 0; i < k; i++) { const a = ax0 + 2 * Math.PI * i / k; const o = pol(coreR * 0.22, a); part.push(gFacet(o[0], o[1], a, coreR * 0.78, coreR * 0.34, grad(0.3), 235, "petal")); }
+    for (let i = 0; i < k; i++) { const a = ax0 + 2 * Math.PI * (i + 0.5) / k; const o = pol(coreR * 0.18, a); part.push(gFacet(o[0], o[1], a, coreR * 0.52, coreR * 0.18, grad(0.75), 220, "petal")); }
+  } else if (p.core === "ring") {
+    [[1.0, 0.86], [0.72, 0.74], [0.46, 0.9]].forEach(function (rr) {
+      const pts = axes.map(function (a) { return pol(coreR * rr[0], a); });
+      part.push(gPoly(pts, grad(0.45 - 0.25 * rr[0]), rr[1], gShade(pal[0], 0.4), 1.1));
+    });
+    part.push(gCircle(cx, cy, coreR * 0.2, [255, 250, 235], 0.94));
+  } else if (p.core === "star") {
+    const pts = []; for (let i = 0; i < k * 2; i++) pts.push(pol(coreR * (i % 2 === 0 ? 0.95 : 0.42), -Math.PI / 2 + Math.PI * i / k));
+    part.push(gPoly(pts, grad(0.3), 0.92, gShade(pal[0], 0.4), 1.1));
+    const h = []; for (let i = 0; i < k; i++) h.push(pol(coreR * 0.20, -Math.PI / 2 + 2 * Math.PI * i / k));
+    part.push(gPoly(h, [255, 250, 235], 0.92));
+  } else {
+    const outer = axes.map(function (a) { return pol(coreR, a); });
+    part.push(gPoly(outer, grad(0.10), 0.92, gShade(pal[0], 0.35), 1.1));
+    for (let i = 0; i < k; i++) {
+      const a = axes[i];
+      part.push(gPoly([[cx, cy], pol(coreR * 0.96, a), pol(coreR * 0.96, a + 2 * Math.PI / k)], gShade(pal[0], i % 2 ? 0.18 : -0.14), 0.5));
+    }
+    const star = []; for (let i = 0; i < k * 2; i++) star.push(pol(coreR * (0.60 * (i % 2 === 0 ? 1 : 0.52)), -Math.PI / 2 + Math.PI * i / k));
+    part.push(gPoly(star, gShade(grad(0.4), 0.3), 0.94));
+    const h = []; for (let i = 0; i < k; i++) h.push(pol(coreR * 0.30, -Math.PI / 2 + 2 * Math.PI * i / k));
+    part.push(gPoly(h, [255, 250, 235], 0.92));
+  }
+  if (!opts.icon) {
+    part.push(gCircle(cx, cy, coreR * 0.18, [255, 255, 255], 0.96));
+  }
+  // sparkles
+  if (n >= 80 && !opts.icon) {
+    const sr = gRng(gHash("mq-spark|" + runSeed));
+    const count = Math.floor(18 + n * 0.35);
+    for (let i = 0; i < count; i++) {
+      const rr = R * (0.35 + 0.72 * sr()), aa = sr() * 2 * Math.PI;
+      if (rr > R * 1.10) continue;
+      const pt = pol(rr, aa), s = (0.8 + sr() * 1.6) * (0.7 + n / 400);
+      part.push(gCircle(pt[0], pt[1], s, [235, 245, 255], 0.6 + sr() * 0.35));
+    }
+  }
+  const cls = opts.cls || "growth-svg";
+  return '<svg class="' + cls + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dein Geometrium">' + part.join("") + '</svg>';
+}
+
+function gBloom(p, runSeed, kinds, opts) {
+  opts = opts || {};
+  const n = kinds.length, cx = 500, cy = 500;
+  const R = growthRadius(n);
+  const r = gRng(gHash("mq-bloom|" + runSeed));
+  const pal = p.pal;
+  function grad(t) { t = Math.max(0, Math.min(1, t)); return t < 0.5 ? gMix(pal[0], pal[1], t * 2) : gMix(pal[1], pal[2], (t - 0.5) * 2); }
+  const part = [];
+  if (!opts.icon) { part.push(gCircle(cx, cy, R * 0.62, pal[1], 0.06)); }
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const petals = [];
+  for (let i = 0; i < n; i++) {
+    const f = (i + 1) / n;
+    const rr = R * (0.10 + 0.90 * Math.sqrt(f));
+    const theta = i * golden + (r() * 0.04 - 0.02);
+    const sp = R * (0.035 + 0.095 * f) * (0.85 + 0.3 * r());
+    petals.push({ rr: rr, theta: theta, sp: sp, col: grad(f), f: f });
+  }
+  petals.sort(function (a, b) { return b.rr - a.rr; }).forEach(function (pp) {
+    const ca = Math.cos(pp.theta), sa = Math.sin(pp.theta);
+    const bx = cx + pp.rr * ca, by = cy + pp.rr * sa;
+    const L = pp.sp, w = pp.sp * 0.55;
+    const pts = [[0, 0], [0.30 * L, -0.62 * w], [L, 0], [0.30 * L, 0.62 * w]].map(function (q) { return [bx + q[0] * ca - q[1] * sa, by + q[0] * sa + q[1] * ca]; });
+    const hi = [pts[0], pts[1], pts[2]];
+    part.push(gPoly(pts, gShade(pp.col, -0.12), 0.88));
+    part.push(gPoly(hi, gShade(pp.col, 0.20), 0.86));
+  });
+  [[0.16, 0.94], [0.09, 1]].forEach(function (d) { part.push(gCircle(cx, cy, R * d[0], gShade(pal[0], 0.2), d[1])); });
+  return '<svg class="' + (opts.cls || "growth-svg") + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dein Geometrium">' + part.join("") + '</svg>';
+}
+
+function growthSVG(runSeed, kinds, opts) {
+  opts = opts || {};
+  kinds = kinds || [];
+  if (!kinds.length) {
+    return '<svg class="' + (opts.cls || "growth-svg") + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg"><circle cx="500" cy="500" r="60" fill="none" stroke="rgb(120,120,180)" stroke-opacity="0.35" stroke-width="8" stroke-dasharray="18 22"/></svg>';
+  }
+  const p = growthParams(runSeed);
+  return p.family === "bloom" ? gBloom(p, runSeed, kinds, opts) : gCrystal(p, runSeed, kinds, opts);
+}
+
+function renderGrowthIcon() {
+  const el = $("growthIcon");
+  if (!el) return;
+  const run = GROWTH && GROWTH.run;
+  if (run && (run.kinds || []).length) el.innerHTML = growthSVG(run.run_seed, run.kinds, { icon: true });
+  else el.innerHTML = '<span class="muted" style="font-size:11px">noch leer</span>';
+}
+
+async function loadGrowth(opts) {
+  opts = opts || {};
+  try {
+    const d = await api("/growth");
+    GROWTH = d.growth || null;
+  } catch (e) { return GROWTH; }
+  renderGrowthIcon();
+  if (opts.news && GROWTH && GROWTH.run && GROWTH.new_seeds > 0) {
+    const total = GROWTH.run.seed_count || 0;
+    openGrowth({ euler: true, newKinds: GROWTH.new_kinds || [], prevCount: Math.max(0, total - GROWTH.new_seeds) });
+  }
+  return GROWTH;
+}
+
+async function markGrowthSeen() {
+  try {
+    const d = await api("/growth/seen", { method: "POST", body: "{}" });
+    if (d && d.growth) { GROWTH = d.growth; renderGrowthIcon(); }
+  } catch (e) { /* ignore */ }
+}
+
+function closeGrowth() {
+  const ov = $("growthOverlay");
+  if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+  document.body.classList.remove("wb-open");
+}
+
+function openGrowth(opts) {
+  opts = opts || {};
+  const run = GROWTH && GROWTH.run;
+  const ov = document.createElement("div");
+  ov.id = "growthOverlay";
+  ov.className = "growth-overlay";
+  ov.onclick = function (ev) { if (ev.target === ov) closeGrowth(); };
+  if (!run) {
+    ov.innerHTML = '<div class="growth-modal"><div class="lesson-title">✨ Dein Geometrium</div>' +
+      '<p class="muted" style="font-size:14px">Noch kein Werk. Schließe heute Warm-up und Gleichung ab – dann entsteht dein erstes Geometrium und wächst mit jedem Tag und jeder Bestätigung.</p>' +
+      '<div class="row"><button onclick="closeGrowth()">Schließen</button></div></div>';
+    document.body.appendChild(ov);
+    document.body.classList.add("wb-open");
+    return;
+  }
+  const kinds = run.kinds || [];
+  const total = kinds.length;
+  const prev = typeof opts.prevCount === "number" ? Math.max(0, Math.min(total, opts.prevCount)) : total;
+  const prevRatio = total > 0 ? growthRadius(prev) / growthRadius(total) : 1;
+  let msg = "";
+  if (opts.euler) {
+    msg = (opts.newKinds || []).indexOf("receipt") >= 0
+      ? "Hey! Andere haben deinen Fortschritt zertifiziert – dein Geometrium hat sich weiterentwickelt. Lern heute weiter, damit es noch größer wird."
+      : "Hey! Dein Geometrium ist gewachsen. Lern heute weiter, damit es sich weiterentwickelt.";
+  } else if (opts.celebrate) {
+    msg = "Aufgabe gelöst – dein Geometrium wächst!";
+  }
+  const gal = (GROWTH.gallery || []);
+  let galHtml = "";
+  if (gal.length) {
+    galHtml = '<div class="lesson-title" style="margin-top:14px">🖼️ Galerie deiner früheren Läufe</div><div class="growth-gallery">' +
+      gal.map(function (g) {
+        return '<div class="gg">' + growthSVG(g.run_seed, g.kinds || new Array(g.seed_count || 0).fill("day"), { icon: true }) +
+          '<div>' + escapeHtml(String(g.days || 0)) + ' Tage</div><div>' + escapeHtml(String(g.ended_day || '')) + '</div></div>';
+      }).join("") + '</div>';
+  }
+  const badge = (opts.celebrate || opts.euler) ? '<span class="growth-badge growth-new">+' + Math.max(1, total - prev) + ' neu</span>' : "";
+  ov.innerHTML =
+    '<div class="growth-modal">' +
+      '<div class="row" style="align-items:center;justify-content:space-between">' +
+        '<div class="lesson-title">✨ Dein Geometrium</div>' +
+        '<button class="ghost small" onclick="closeGrowth()">Fertig</button>' +
+      '</div>' +
+      (msg ? '<div class="growth-euler"><div class="growth-owl">🦉</div><div class="growth-say"><b>Euler:</b> „' + escapeHtml(msg) + '“</div></div>' : "") +
+      '<div class="growth-meta"><span class="growth-badge">Tag ' + escapeHtml(String(run.days || 0)) + '</span> ' +
+        '<span class="growth-badge">' + escapeHtml(String(run.seed_count || 0)) + ' Seeds</span> ' +
+        '<span class="growth-badge">Streak ' + escapeHtml(String((STATE && STATE.me && STATE.me.streak) || 0)) + '</span> ' + badge + '</div>' +
+      '<div class="growth-big' + ((prev < total) ? '' : ' in') + '" id="growthBig" style="--g0:' + prevRatio.toFixed(3) + '">' + growthSVG(run.run_seed, kinds, {}) + '</div>' +
+      '<div class="muted" style="font-size:12px;text-align:center;margin-top:4px">Gestartet ' + escapeHtml(run.started_day || "") + ' · wächst mit jedem Tag und jeder bestätigten Validierung</div>' +
+      galHtml +
+    '</div>';
+  document.body.appendChild(ov);
+  document.body.classList.add("wb-open");
+  const big = $("growthBig");
+  if (big && prev < total) {
+    // timers instead of requestAnimationFrame: runs in background tabs/headless too
+    setTimeout(function () {
+      big.classList.add("growth-start");
+      setTimeout(function () { big.classList.add("growth-go"); }, 40);
+    }, 30);
+  }
+  if (opts.euler || opts.celebrate) markGrowthSeen();
+}
+
+async function growthAfterLesson(beforeSeeds) {
+  await loadGrowth({});
+  const run = GROWTH && GROWTH.run;
+  if (!run) return;
+  const after = run.seed_count || 0;
+  if (after > beforeSeeds) openGrowth({ celebrate: true, prevCount: beforeSeeds });
+}
+
 function showTab(name) {
   ["ueben", "fortschritt", "lernen", "konto"].forEach((t) => {
     const pane = $("tab" + t.charAt(0).toUpperCase() + t.slice(1));
@@ -1057,6 +1440,7 @@ async function submit(lessonId) {
   const input = $("ans-" + lessonId);
   const answer = input ? input.value.trim() : "";
   if (!answer) return;
+  const beforeSeeds = (GROWTH && GROWTH.run) ? (GROWTH.run.seed_count || 0) : 0;
   try {
     const res = await api("/answer", { method: "POST", body: JSON.stringify({ lesson_id: lessonId, answer }) });
     let msg;
@@ -1070,6 +1454,7 @@ async function submit(lessonId) {
     FLASH = { svg: res.outcome_svg || null, cert: (res.certificate && res.certificate.text) || null };
     await refreshAll();
     mood(res.outcome ? res.outcome : msg);
+    if (res.lesson_done) { try { await growthAfterLesson(beforeSeeds); } catch (e) { /* cosmetic */ } }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
   }

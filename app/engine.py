@@ -360,6 +360,7 @@ def _maybe_complete_day(user_id, day):
     day_before = (today_date - datetime.timedelta(days=2)).strftime("%Y-%m-%d")
     month = day[:7]
     freeze_used = False
+    broke = False
     if user["last_streak_day"] == yesterday:
         streak = user["streak"] + 1
     elif (user["last_streak_day"] == day_before and user["streak"] > 0
@@ -368,6 +369,8 @@ def _maybe_complete_day(user_id, day):
         freeze_used = True
         db.execute("UPDATE users SET freeze_month=? WHERE id=?", (month, user_id))
     else:
+        if user["last_streak_day"]:
+            broke = True  # the previous run is finished; a new one starts today
         streak = 1
     best = max(streak, user["best_streak"])
     db.execute(
@@ -375,6 +378,14 @@ def _maybe_complete_day(user_id, day):
         (streak, best, day, user_id),
     )
     db.execute("UPDATE days SET completed=1 WHERE user_id=? AND day=?", (user_id, day))
+    # growth artifact ("Geometrium", #50): archive broken run, mint day/freeze seeds
+    try:
+        from . import growth as growth_mod
+        if broke:
+            growth_mod.on_streak_broken(user_id, user["last_streak_day"])
+        growth_mod.on_day_completed(user_id, day, freeze_used=freeze_used)
+    except Exception as exc:  # noqa: BLE001 - the artifact must never break grading
+        print("[growth] day hook error:", exc)
     return {"completed": True, "freeze_used": freeze_used}
 
 
