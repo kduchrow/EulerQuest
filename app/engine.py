@@ -658,8 +658,8 @@ def add_friend(name, url):
         # peer reached through the relay cluster: relay://<server_id> (issue #42)
         import re as _re
 
-        if not _re.fullmatch(r"relay://[A-Za-z0-9_-]{4,64}", url):
-            raise ValueError("Relay-URL muss relay://<server_id> sein")
+        if not _re.fullmatch(r"relay://[A-Za-z0-9_-]{4,64}(?:\?secret=[A-Za-z0-9_-]{4,128})?", url):
+            raise ValueError("Relay-URL muss relay://<server_id>[?secret=<token>] sein")
     elif not url.startswith("http://") and not url.startswith("https://"):
         raise ValueError("URL muss mit http:// oder https:// beginnen (oder relay://<server_id>)")
     if db.one("SELECT id FROM peers WHERE url=?", (url,)):
@@ -888,6 +888,15 @@ def fetch_peer_export(peer, cache_seconds=None):
     return data
 
 
+def _mask_peer_url(url):
+    text = str(url or "")
+    if "secret=" not in text:
+        return text
+    import re as _re
+
+    return _re.sub(r"(secret=)[^&]+", r"\1***", text)
+
+
 def validators(user_id=None):
     """Server leaderboard: own witness credits + verifiable credits of friend servers.
 
@@ -915,7 +924,7 @@ def validators(user_id=None):
         credits = int(verified or 0)
         rows.append({
             "name": peer["name"],
-            "url": peer["url"],
+            "url": _mask_peer_url(peer["url"]),
             "node_id": peer.get("node_id") or "",
             "credits": credits,
             "source": "verified" if credits else "unverified",

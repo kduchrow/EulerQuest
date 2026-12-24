@@ -119,6 +119,8 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/relay/directory?query=` | discoverable servers across the relay cluster (query matches name/caps/id); 503 when the relay is down |
 | POST | `/api/v1/relay/discoverable` | admin only: `{discoverable: bool}` — opt this server in/out of the public directory |
 | POST | `/api/v1/relay/config` | admin only: `{url: "ws://…"}` (empty = off) — persist and switch the main relay at runtime |
+| POST | `/api/v1/relay/require-secret` | admin only: `{require: bool}` — private servers only accept relay tasks that carry the shared secret (creates one if missing) |
+| POST | `/api/v1/relay/secret` | admin only: `{action: "rotate"\|"clear"}` — rotate/remove the private-access secret (invite link `relay://<id>?secret=…`) |
 | GET/POST | `/api/v1/prefs` | per-user UI preferences (`whiteboard`: `mode` auto/fullscreen/inline, `pen_width` 1–12, `grid`, `palm`, `landscape_hint`); POST accepts a partial patch, unknown keys → 400 |
 | POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
 | POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
@@ -220,7 +222,17 @@ reachability from identity:
   relay URL (source env/config), server id, cluster relays + max hops, discoverability;
   admins get the discoverable toggle, the main-relay field with “Wechseln”/“Aus”
   buttons and one-click chips for the other cluster relays; everyone can search the
-  discoverable directory (name/id/caps) and add a server as friend (`relay://<id>`).
+  discoverable directory (name/id/caps); admins add a server as friend (`relay://<id>`).
+- **Private access (not discoverable):** a hidden server stays reachable by its direct
+  id (`relay://<id>`, “Per ID verbinden” in the UI). Optionally the admin enables
+  “nur mit Secret erreichbar”: a generated secret turns the invite into
+  `relay://<id>?secret=<token>`, which the friend adds as URL; relay requests for
+  export/verify/checkpoint then carry `auth: <token>` and are rejected otherwise
+  (`{"error": "auth required", "auth_required": true}` — verify attempts count as
+  errors, not as rejections, so receipts are not marked disputed). Rotating the
+  secret invalidates old invites. Secrets are only returned to admins via
+  `GET /api/v1/relay`; `ping` stays unauthenticated. Note: as with all relay payloads
+  the prototype relay can read the `auth` field — signing/keys remain the open item.
 - **Robustness rules:** strict register/set_discoverable schema (wrong types → error,
   no coercion), hop budget capped (`MATHQUEST_RELAY_HOP_CAP`, default 6) and
   **clamped on receipt** (a sender cannot enlarge its own budget), max WebSocket

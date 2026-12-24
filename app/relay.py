@@ -22,8 +22,11 @@ is configured, and unit tests/CI don't need the dependency.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
+import re
+import secrets
 import threading
 import urllib.parse
 import uuid
@@ -94,6 +97,58 @@ def set_discoverable(value):
     return value
 
 
+# ------------------------------------------------------------------ private access (secret)
+def require_secret():
+    return db.get_meta("relay_require_secret") == "1"
+
+
+def get_secret():
+    return db.get_meta("relay_secret") or ""
+
+
+def ensure_secret():
+    secret = get_secret()
+    if not secret:
+        secret = secrets.token_urlsafe(16)
+        db.set_meta("relay_secret", secret)
+    return secret
+
+
+def invite_url():
+    sid = db.get_meta("node_id") or ""
+    if require_secret() and get_secret():
+        return f"relay://{sid}?secret={get_secret()}"
+    return f"relay://{sid}"
+
+
+def set_require_secret(value):
+    value = bool(value)
+    db.set_meta("relay_require_secret", "1" if value else "0")
+    if value:
+        ensure_secret()
+    return value
+
+
+def rotate_secret():
+    db.set_meta("relay_secret", secrets.token_urlsafe(16))
+    db.set_meta("relay_require_secret", "1")
+    return get_secret()
+
+
+def clear_secret():
+    db.set_meta("relay_secret", "")
+    db.set_meta("relay_require_secret", "0")
+
+
+def _incoming_allowed(payload):
+    """Private-with-secret servers only accept tasks that carry the shared secret."""
+    if not require_secret():
+        return True
+    expected = get_secret()
+    provided = payload.get("auth")
+    return bool(expected) and isinstance(provided, str) and hmac.compare_digest(provided, expected)
+
+
 # ------------------------------------------------------------------ inbound dispatch
 def _dispatch(payload):
     """Run one relay task locally; returns the JSON-serialisable reply."""
@@ -102,6 +157,8 @@ def _dispatch(payload):
     if not isinstance(payload, dict):
         return {"error": "payload must be an object"}
     op = payload.get("op")
+    if op != "ping" and not _incoming_allowed(payload):
+        return {"error": "auth required", "auth_required": True}
     body = payload.get("body")
     body = body if isinstance(body, dict) else {}
     try:
@@ -316,31 +373,48 @@ def request(target, payload, timeout=5.0):
     return fut.result(timeout + 2)
 
 
+_RELAY_PEER_RE = re.compile(r"^relay://([A-Za-z0-9_-]{4,64})(?:\?secret=([A-Za-z0-9_-]{4,128}))?$")
+
+
+def split_relay_url(peer_url):
+    """relay://<server_id>[?secret=<token>] -> (server_id, secret)."""
+    url = str(peer_url or "").strip()
+    m = _RELAY_PEER_RE.match(url)
+    if not m:
+        raise ValueError("relay url must be relay://<server_id>[?secret=<token>]")
+    return m.group(1), m.group(2) or ""
+
+
 def server_id_from_url(url):
-    url = str(url or "").strip()
-    if not url.startswith("relay://"):
-        raise ValueError("not a relay url")
-    sid = url[len("relay://"):].strip("/")
-    if not sid or "/" in sid:
-        raise ValueError("relay url must be relay://<server_id>")
-    return sid
+    return split_relay_url(url)[0]
+
+
+def mask_url(value):
+    """Hide an invite secret in URLs shown outside the admin config (ledger, validators)."""
+    text = str(value or "")
+    if "secret=" not in text:
+        return text
+    return re.sub(r"(secret=)[^&]+", r"\1***", text)
 
 
 def peer_request(peer_url, path, payload=None, timeout=5.0):
-    """Transport switch for peer URLs: relay://<server_id> or plain HTTP."""
-    sid = server_id_from_url(peer_url)
+    """Transport switch for peer URLs: relay://<server_id>[?secret=…] or plain HTTP."""
+    sid, secret = split_relay_url(peer_url)
     op = _PATH_OPS.get(path)
     if not op:
         raise ValueError(f"unsupported relay path: {path}")
     body = payload if isinstance(payload, dict) else {}
-    res = request(sid, {"op": op, "body": body}, timeout=max(timeout, 5.0))
+    task = {"op": op, "body": body}
+    if secret:
+        task["auth"] = secret
+    res = request(sid, task, timeout=max(timeout, 5.0))
     if isinstance(res, dict) and res.get("error") and not path.startswith("/api/v1/verify/"):
         raise RuntimeError(str(res.get("error"))[:200])
     return res
 
 
 # ------------------------------------------------------------------ control API (sync)
-def status(include_info=True):
+def status(include_info=True, include_secret=False):
     c = _state.get("client")
     out = {
         "enabled": enabled(),
@@ -349,8 +423,12 @@ def status(include_info=True):
         "env_url": os.environ.get("MATHQUEST_RELAY_URL", "").strip(),
         "server_id": db.get_meta("node_id"),
         "discoverable": discoverable(),
+        "require_secret": require_secret(),
         "connected": bool(c and c.connected),
     }
+    if include_secret:
+        out["secret"] = get_secret()
+        out["invite_url"] = invite_url()
     if c is not None and c.connected and c.registered:
         out["relay_id"] = c.registered.get("relay_id")
         out["max_hops"] = c.registered.get("max_hops")

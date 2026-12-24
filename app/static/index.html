@@ -233,6 +233,17 @@
         <div id="relayStatus" class="relay-status muted" style="font-size:13px">Lade…</div>
         <div id="relayAdmin" class="hidden" style="margin-top:10px">
           <label class="pref-toggle"><input type="checkbox" id="relayDiscoverable" onchange="saveRelayDiscoverable(this.checked)"> Im Verzeichnis sichtbar (discoverable)</label>
+          <label class="pref-toggle"><input type="checkbox" id="relayRequireSecret" onchange="saveRelayRequireSecret(this.checked)"> Privater Zugang: nur mit Secret erreichbar</label>
+          <div id="relaySecretBox" class="hidden" style="margin-top:8px">
+            <div class="muted" style="font-size:12px">Einladung (an Freund senden – Server bleibt im Verzeichnis versteckt, falls oben nicht sichtbar):</div>
+            <div class="row" style="align-items:center;gap:6px;margin-top:4px">
+              <input id="relayInviteUrl" type="text" readonly onclick="this.select()" style="flex:1 1 170px;min-width:0;font-size:12px">
+              <button class="ghost small" onclick="copyInvite()">Kopieren</button>
+              <button class="ghost small" onclick="rotateRelaySecret()">Neu</button>
+              <button class="ghost small" onclick="clearRelaySecret()">Entfernen</button>
+            </div>
+            <div id="relaySecretMsg" class="muted" style="font-size:12px;margin-top:4px"></div>
+          </div>
           <div class="row" style="align-items:center;margin-top:10px">
             <label class="muted" for="relayUrl" style="font-size:13px;min-width:110px">Hauptrelais</label>
             <input id="relayUrl" type="text" placeholder="ws://relay.example.org:8501" autocomplete="off" style="flex:1 1 170px;min-width:0">
@@ -247,6 +258,11 @@
             <label class="muted" for="relayQuery" style="font-size:13px;min-width:110px">Server finden</label>
             <input id="relayQuery" type="text" placeholder="Name, ID oder Fähigkeit" autocomplete="off" onkeydown="if(event.key==='Enter')searchRelayDirectory()" style="flex:1 1 170px;min-width:0">
             <button class="ghost small" onclick="searchRelayDirectory()">Suchen</button>
+          </div>
+          <div class="row" id="relayDirectRow" style="align-items:center;margin-top:8px">
+            <label class="muted" for="relayDirect" style="font-size:13px;min-width:110px">Per ID</label>
+            <input id="relayDirect" type="text" placeholder="Server-ID oder relay://&lt;id&gt;?secret=…" autocomplete="off" onkeydown="if(event.key==='Enter')connectByRelayId()" style="flex:1 1 170px;min-width:0">
+            <button class="ghost small" onclick="connectByRelayId()">Verbinden</button>
           </div>
           <div id="relayDirMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
           <div id="relayDirList" style="margin-top:6px"></div>
@@ -858,8 +874,16 @@ function renderRelayCard() {
 
   const adm = $("relayAdmin");
   if (adm) adm.classList.toggle("hidden", !isAdminUser());
+  const direct = $("relayDirectRow");
+  if (direct) direct.classList.toggle("hidden", !isAdminUser());
   const chk = $("relayDiscoverable");
   if (chk) chk.checked = !!r.discoverable;
+  const req = $("relayRequireSecret");
+  if (req) req.checked = !!r.require_secret;
+  const secBox = $("relaySecretBox");
+  if (secBox) secBox.classList.toggle("hidden", !(isAdminUser() && r.require_secret));
+  const inv = $("relayInviteUrl");
+  if (inv && document.activeElement !== inv) inv.value = r.invite_url || "";
   const inp = $("relayUrl");
   if (inp && document.activeElement !== inp) inp.value = r.url || "";
   const choices = $("relayChoices");
@@ -913,6 +937,73 @@ async function saveRelayDiscoverable(value) {
   }
 }
 
+async function saveRelayRequireSecret(value) {
+  const msg = $("relaySecretMsg");
+  try {
+    const d = await api("/relay/require-secret", { method: "POST", body: JSON.stringify({ require: !!value }) });
+    RELAY = d.relay || RELAY;
+    if (msg) msg.textContent = value ? "✓ Secret-Schutz aktiv – Einladung unten teilen." : "✓ Secret-Schutz aus (Server per ID erreichbar).";
+    renderRelayCard();
+  } catch (e) {
+    if (msg) msg.textContent = "Fehler: " + e.message;
+    renderRelayCard();
+  }
+}
+
+async function rotateRelaySecret() {
+  const msg = $("relaySecretMsg");
+  try {
+    const d = await api("/relay/secret", { method: "POST", body: JSON.stringify({ action: "rotate" }) });
+    RELAY = d.relay || RELAY;
+    if (msg) msg.textContent = "✓ Neues Secret erzeugt – alte Einladung ist ungültig.";
+    renderRelayCard();
+  } catch (e) { if (msg) msg.textContent = "Fehler: " + e.message; }
+}
+
+async function clearRelaySecret() {
+  if (!window.confirm("Secret entfernen? Der Server ist dann per ID ohne Secret erreichbar.")) return;
+  const msg = $("relaySecretMsg");
+  try {
+    const d = await api("/relay/secret", { method: "POST", body: JSON.stringify({ action: "clear" }) });
+    RELAY = d.relay || RELAY;
+    if (msg) msg.textContent = "✓ Secret entfernt.";
+    renderRelayCard();
+  } catch (e) { if (msg) msg.textContent = "Fehler: " + e.message; }
+}
+
+function copyInvite() {
+  const inv = $("relayInviteUrl");
+  const msg = $("relaySecretMsg");
+  if (!inv || !inv.value) return;
+  const done = () => { if (msg) msg.textContent = "✓ Einladung kopiert."; };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(inv.value).then(done).catch(() => { inv.select(); document.execCommand("copy"); done(); });
+  } else { inv.select(); document.execCommand("copy"); done(); }
+}
+
+async function connectByRelayId() {
+  const inp = $("relayDirect");
+  const msg = $("relayDirMsg");
+  let raw = ((inp && inp.value) || "").trim();
+  if (!raw) { if (msg) msg.textContent = "Bitte Server-ID oder Einladung (relay://…) eingeben."; return; }
+  if (!raw.startsWith("relay://")) raw = "relay://" + raw;
+  const m = raw.match(/^relay:\/\/([A-Za-z0-9_-]{4,64})(\?secret=[A-Za-z0-9_-]{4,128})?$/);
+  if (!m) { if (msg) msg.textContent = "Ungültige Server-ID oder Einladung."; return; }
+  const sid = m[1];
+  let name = "Server " + sid.slice(0, 8);
+  try {
+    const entries = await api("/relay/directory");
+    const hit = (entries.entries || []).find(e => e.server_id === sid);
+    if (hit && hit.name) name = hit.name;
+  } catch (e) { /* directory optional */ }
+  try {
+    await api("/friends", { method: "POST", body: JSON.stringify({ name: name, url: raw }) });
+    if (msg) msg.textContent = "✓ " + name + " verbunden" + (m[2] ? " (mit Secret)." : ".");
+    if (inp) inp.value = "";
+    loadFriends();
+  } catch (e) { if (msg) msg.textContent = name + ": " + e.message; }
+}
+
 async function searchRelayDirectory(silent) {
   const list = $("relayDirList");
   const msg = $("relayDirMsg");
@@ -927,8 +1018,8 @@ async function searchRelayDirectory(silent) {
           '<div class="relay-entry"><div><b>' + escapeHtml(e.name || e.server_id) + "</b>" +
           '<span class="muted"> · <code>' + escapeHtml(e.server_id) + "</code> · Relais " + escapeHtml(e.relay || "?") +
           ((e.caps && e.caps.length) ? " · " + escapeHtml(e.caps.join(", ")) : "") + "</span></div>" +
-          '<button class="small ghost" data-sid="' + escapeHtml(e.server_id) + '" data-name="' + escapeHtml(e.name || e.server_id) +
-          '" onclick="addRelayFriend(this.dataset.sid, this.dataset.name)">＋ Freund</button></div>').join("")
+          (isAdminUser() ? '<button class="small ghost" data-sid="' + escapeHtml(e.server_id) + '" data-name="' + escapeHtml(e.name || e.server_id) +
+          '" onclick="addRelayFriend(this.dataset.sid, this.dataset.name)">＋ Freund</button>' : "") + '</div>').join("")
       : '<div class="muted" style="font-size:13px">' + (q ? "Keine Server gefunden." : "Keine sichtbaren Server im Cluster.") + "</div>";
   } catch (e) {
     if (!silent && msg) msg.textContent = "Suche nicht möglich: " + e.message;

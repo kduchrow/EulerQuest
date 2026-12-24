@@ -305,6 +305,8 @@ def verify_with_peers(receipt_id):
         verdict, detail = "error", None
         try:
             res = _peer_call(peer["url"], "/api/v1/verify/receipt", payload, timeout=5)
+            if res.get("auth_required"):
+                raise RuntimeError("peer requires a secret (auth required)")
             if res.get("valid"):
                 verdict, detail = "confirmed", f"xp={res.get('expected_xp')}"
             else:
