@@ -25,7 +25,7 @@ class RelayClient:
         self.task_handler = None  # optional async callback(from_id, payload) -> payload
 
     async def connect(self):
-        self.ws = await websockets.connect(self.url)
+        self.ws = await websockets.connect(self.url, max_size=8 * 1024 * 1024)
         await self.ws.send(json.dumps({
             "type": "register", "server_id": self.server_id, "name": self.name,
             "caps": self.caps, "discoverable": self.discoverable,

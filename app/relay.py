@@ -1,0 +1,325 @@
+"""Optional relay-cluster client for MathQuest (issue #42).
+
+If ``MATHQUEST_RELAY_URL`` is set (and ``MATHQUEST_RELAY_ENABLED`` != "0"), a
+background thread keeps one outbound WebSocket to that relay and registers this
+server with its opaque ``node_id`` — no public IP or port forwarding needed.
+
+Incoming relay tasks are mapped onto the same local handlers the HTTP API uses:
+
+    op "federation/export" -> engine.federation_export()
+    op "verify/receipt"    -> ledger.accept_receipt(body)
+    op "checkpoint"        -> ledger.accept_checkpoint(body)
+    op "ping"              -> {"pong": <nonce>}
+
+Outbound, peers whose URL is ``relay://<server_id>`` are reached through the
+relay (``peer_request``), so the existing ledger/federation code works unchanged:
+``ledger.verify_with_peers``, ``_publish_checkpoint`` and ``engine._peer_get``
+switch on the URL scheme.
+
+``websockets`` is imported lazily: the base app stays stdlib-only while no relay
+is configured, and unit tests/CI don't need the dependency.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+import uuid
+
+from . import db
+
+_state = {"thread": None, "loop": None, "client": None, "error": None}
+_state_lock = threading.Lock()
+
+_PATH_OPS = {
+    "/api/v1/federation/export": "federation/export",
+    "/api/v1/verify/receipt": "verify/receipt",
+    "/api/v1/checkpoint": "checkpoint",
+}
+
+
+# ------------------------------------------------------------------ config
+def _flag(name, default="0"):
+    return os.environ.get(name, default).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def enabled():
+    return bool(os.environ.get("MATHQUEST_RELAY_URL", "").strip()) and _flag("MATHQUEST_RELAY_ENABLED", "1")
+
+
+def relay_url():
+    return os.environ.get("MATHQUEST_RELAY_URL", "").strip()
+
+
+def discoverable():
+    meta = db.get_meta("relay_discoverable")
+    if meta is not None:
+        return meta == "1"
+    return _flag("MATHQUEST_RELAY_DISCOVERABLE", "0")
+
+
+def set_discoverable(value):
+    value = bool(value)
+    db.set_meta("relay_discoverable", "1" if value else "0")
+    c = _state.get("client")
+    loop = _state.get("loop")
+    if c is not None and loop is not None and c.connected:
+        try:
+            asyncio.run_coroutine_threadsafe(c.call({"type": "set_discoverable", "discoverable": value}, "ok"), loop).result(6)
+        except Exception as exc:  # noqa: BLE001 - stored locally, applied on next register
+            _state["error"] = str(exc)[:200]
+    return value
+
+
+# ------------------------------------------------------------------ inbound dispatch
+def _dispatch(payload):
+    """Run one relay task locally; returns the JSON-serialisable reply."""
+    from . import engine, ledger
+
+    if not isinstance(payload, dict):
+        return {"error": "payload must be an object"}
+    op = payload.get("op")
+    body = payload.get("body")
+    body = body if isinstance(body, dict) else {}
+    try:
+        if op == "federation/export":
+            return engine.federation_export()
+        if op == "verify/receipt":
+            return ledger.accept_receipt(body)
+        if op == "checkpoint":
+            return ledger.accept_checkpoint(body)
+        if op == "ping":
+            return {"pong": payload.get("nonce")}
+    except Exception as exc:  # noqa: BLE001 - a remote request must never kill the relay thread
+        return {"error": str(exc)[:200]}
+    return {"error": "unknown op"}
+
+
+# ------------------------------------------------------------------ client
+class _Client:
+    def __init__(self, url):
+        self.url = url
+        self.ws = None
+        self.connected = False
+        self.registered = None
+        self.last_error = None
+        self._pending = {}
+        self._replies = asyncio.Queue()
+
+    async def _send(self, msg):
+        if self.ws is None:
+            raise ConnectionError("relay not connected")
+        await self.ws.send(json.dumps(msg))
+
+    async def run(self):
+        import websockets
+
+        backoff = 0.5
+        while True:
+            try:
+                async with websockets.connect(self.url, open_timeout=5, max_size=8 * 1024 * 1024) as ws:
+                    self.ws = ws
+                    await ws.send(json.dumps({
+                        "type": "register",
+                        "server_id": db.get_meta("node_id"),
+                        "name": db.get_meta("node_name") or "mathquest",
+                        "caps": ["validator"],
+                        "discoverable": discoverable(),
+                    }))
+                    first = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+                    if first.get("type") != "registered":
+                        raise RuntimeError(f"registration failed: {first}")
+                    self.registered = first
+                    self.connected = True
+                    self.last_error = None
+                    _state["error"] = None
+                    backoff = 0.5
+                    async for raw in ws:
+                        try:
+                            msg = json.loads(raw)
+                        except ValueError:
+                            continue
+                        await self._on_message(msg)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - reconnect forever
+                self.last_error = str(exc)[:200]
+                _state["error"] = self.last_error
+            finally:
+                self.connected = False
+                self.ws = None
+                for fut in list(self._pending.values()):
+                    if not fut.done():
+                        fut.set_exception(ConnectionError("relay connection lost"))
+                self._pending.clear()
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 10.0)
+
+    async def _on_message(self, msg):
+        t = msg.get("type")
+        if t == "task":
+            asyncio.create_task(self._handle_task(msg))
+        elif t == "task_result":
+            fut = self._pending.pop(msg.get("id"), None)
+            if fut is not None and not fut.done():
+                fut.set_result(msg)
+        else:
+            self._replies.put_nowait(msg)
+
+    async def _handle_task(self, msg):
+        payload = msg.get("payload")
+        try:
+            res = await asyncio.to_thread(_dispatch, payload)
+        except Exception as exc:  # noqa: BLE001
+            res = {"error": str(exc)[:200]}
+        try:
+            await self._send({"type": "task_result", "id": msg.get("id"), "to": msg.get("from"), "payload": res})
+        except Exception:  # noqa: BLE001 - connection gone; caller times out
+            pass
+
+    async def call(self, payload, expect_type, timeout=5.0):
+        await self._send(payload)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError(f"relay: no {expect_type} reply")
+            msg = await asyncio.wait_for(self._replies.get(), timeout=remaining)
+            if msg.get("type") == expect_type:
+                return msg
+            if msg.get("type") == "error":
+                raise RuntimeError(msg.get("error") or "relay error")
+
+    async def task(self, target, payload, timeout=5.0):
+        mid = uuid.uuid4().hex
+        fut = asyncio.get_running_loop().create_future()
+        self._pending[mid] = fut
+        try:
+            await self._send({"type": "task", "id": mid, "to": target, "payload": payload})
+            msg = await asyncio.wait_for(fut, timeout=timeout)
+            return msg.get("payload")
+        finally:
+            self._pending.pop(mid, None)
+
+
+# ------------------------------------------------------------------ lifecycle
+def start():
+    """Start the background relay connection if configured. Idempotent."""
+    if not enabled():
+        return False
+    with _state_lock:
+        if _state["thread"] is not None and _state["thread"].is_alive():
+            return True
+        try:
+            import websockets  # noqa: F401
+        except Exception as exc:  # noqa: BLE001
+            _state["error"] = f"websockets not installed: {exc}"[:200]
+            return False
+        loop = asyncio.new_event_loop()
+        client = _Client(relay_url())
+        _state.update(loop=loop, client=client, error=None)
+
+        def runner():
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(client.run())
+            except Exception as exc:  # noqa: BLE001
+                _state["error"] = str(exc)[:200]
+
+        t = threading.Thread(target=runner, name="mq-relay", daemon=True)
+        _state["thread"] = t
+        t.start()
+        return True
+
+
+def stop_for_tests():
+    with _state_lock:
+        loop = _state.get("loop")
+        if loop is not None:
+            loop.call_soon_threadsafe(loop.stop)
+        _state.update(thread=None, loop=None, client=None, error=None)
+
+
+# ------------------------------------------------------------------ outbound
+def _client_or_raise():
+    c = _state.get("client")
+    loop = _state.get("loop")
+    if c is None or loop is None or not c.connected:
+        raise ConnectionError("relay not connected")
+    return c, loop
+
+
+def request(target, payload, timeout=5.0):
+    """Send one task to another server via the relay and return its reply payload."""
+    c, loop = _client_or_raise()
+    fut = asyncio.run_coroutine_threadsafe(c.task(str(target), payload, timeout=timeout), loop)
+    return fut.result(timeout + 2)
+
+
+def server_id_from_url(url):
+    url = str(url or "").strip()
+    if not url.startswith("relay://"):
+        raise ValueError("not a relay url")
+    sid = url[len("relay://"):].strip("/")
+    if not sid or "/" in sid:
+        raise ValueError("relay url must be relay://<server_id>")
+    return sid
+
+
+def peer_request(peer_url, path, payload=None, timeout=5.0):
+    """Transport switch for peer URLs: relay://<server_id> or plain HTTP."""
+    sid = server_id_from_url(peer_url)
+    op = _PATH_OPS.get(path)
+    if not op:
+        raise ValueError(f"unsupported relay path: {path}")
+    body = payload if isinstance(payload, dict) else {}
+    res = request(sid, {"op": op, "body": body}, timeout=max(timeout, 5.0))
+    if isinstance(res, dict) and res.get("error") and not path.startswith("/api/v1/verify/"):
+        raise RuntimeError(str(res.get("error"))[:200])
+    return res
+
+
+# ------------------------------------------------------------------ control API (sync)
+def status():
+    c = _state.get("client")
+    out = {
+        "enabled": enabled(),
+        "url": relay_url(),
+        "server_id": db.get_meta("node_id"),
+        "discoverable": discoverable(),
+        "connected": bool(c and c.connected),
+    }
+    if c is not None and c.connected and c.registered:
+        out["relay_id"] = c.registered.get("relay_id")
+        out["max_hops"] = c.registered.get("max_hops")
+        out["relays"] = c.registered.get("relays", [])
+    if _state.get("error"):
+        out["error"] = _state["error"]
+    return out
+
+
+def directory(query=""):
+    c, loop = _client_or_raise()
+    fut = asyncio.run_coroutine_threadsafe(
+        c.call({"type": "directory", "query": str(query or "")[:80]}, "directory"), loop
+    )
+    data = fut.result(8)
+    entries = []
+    me = db.get_meta("node_id")
+    for e in data.get("entries", []):
+        if not isinstance(e, dict) or e.get("server_id") == me:
+            continue
+        entries.append({
+            "server_id": e.get("server_id"), "name": e.get("name"),
+            "caps": e.get("caps") if isinstance(e.get("caps"), list) else [],
+            "relay": e.get("relay"),
+        })
+    return entries
+
+
+def relay_info():
+    c, loop = _client_or_raise()
+    fut = asyncio.run_coroutine_threadsafe(c.call({"type": "relay_info"}, "relay_info"), loop)
+    return fut.result(8)

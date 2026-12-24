@@ -115,6 +115,9 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/node` | node identity, features |
 | GET | `/api/v1/health` | health check |
 | GET/POST | `/api/v1/keys` | list MCP API keys (masked) / create one (key shown only in this response) |
+| GET | `/api/v1/relay` | this node's relay connection status (enabled, url, server_id, discoverable, connected, relay_id, max_hops, relays) |
+| GET | `/api/v1/relay/directory?query=` | discoverable servers across the relay cluster (query matches name/caps/id); 503 when the relay is down |
+| POST | `/api/v1/relay/discoverable` | admin only: `{discoverable: bool}` — opt this server in/out of the public directory |
 | GET/POST | `/api/v1/prefs` | per-user UI preferences (`whiteboard`: `mode` auto/fullscreen/inline, `pen_width` 1–12, `grid`, `palm`, `landscape_hint`); POST accepts a partial patch, unknown keys → 400 |
 | POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
 | POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
@@ -188,7 +191,7 @@ reachability from identity:
   cluster: 1 relay → 1, 2–4 → 2, 5–8 → 3, 9–16 → 4. That fits a densely meshed cluster;
   in a long chain the graph diameter exceeds the budget (prototype check: 4-relay
   chain = 3 hops > budget 2 → task dropped as designed). Therefore: keep relays close
-  to a full mesh, keep a budget cap (e.g. 5) and floor configurable.
+  to a full mesh, keep the budget cap (default 6, `MATHQUEST_RELAY_HOP_CAP`) configurable.
 - **Cluster sync:** relays discover each other via `relay_hello` (including their relay
   list) and gossip directory snapshots (origin-tagged: each relay is authoritative for
   its own servers; reconnect/disconnect produces a fresh snapshot). Gossip uses the
@@ -197,13 +200,37 @@ reachability from identity:
   (needs `pip install websockets`; the app itself stays stdlib-only). Run:
   `python3 relay/relay.py --id r1 --host 0.0.0.0 --port 8501 --peer ws://127.0.0.1:8502 ...`
   Self-test: `python3 relay/selftest.py` (mesh4: discovery + 1-hop roundtrip; star4:
-  2-hop roundtrip; chain4: TTL drop).
+  2-hop roundtrip; chain4: TTL drop; validation: strict register schema, hop cap,
+  1.3 MB payload).
+- **App integration (0.11.0):** set `MATHQUEST_RELAY_URL=ws://relay:8501`
+  (`MATHQUEST_RELAY_ENABLED=0` disables; `MATHQUEST_RELAY_DISCOVERABLE=1` initial
+  visibility, later toggled per admin via the API/meta) and the server keeps one
+  background WebSocket to its relay (`app/relay.py`, thread + asyncio, reconnect with
+  backoff). Incoming relay tasks map to the same handlers as the HTTP API
+  (`federation/export`, `verify/receipt`, `checkpoint`, `ping`). Peers added as
+  `relay://<server_id>` are transparently routed through the relay by ledger
+  (`verify_with_peers`, `_publish_checkpoint`) and `engine._peer_get`; plain
+  `http(s)://` friends keep working unchanged. Discovery: `GET /api/v1/relay/directory`,
+  status: `GET /api/v1/relay`.
+- **Robustness rules:** strict register/set_discoverable schema (wrong types → error,
+  no coercion), hop budget capped (`MATHQUEST_RELAY_HOP_CAP`, default 6) and
+  **clamped on receipt** (a sender cannot enlarge its own budget), max WebSocket
+  message `MATHQUEST_RELAY_MAX_BYTES` (default 8 MiB — the `websockets` 1 MiB default
+  killed the connection on large exports), presence heartbeats every 4 s with a 15 s
+  lease (dead relays and their directory entries expire; own entries are re-asserted
+  and rebroadcast periodically), and a foreign directory snapshot can no longer
+  overwrite a server resident on a live relay (collision guard). Peer error caches
+  retry after 15 s (`MATHQUEST_PEER_ERROR_CACHE_SECONDS`) so the leaderboard recovers
+  right after a relay restart.
 
-Open points (details in issue #42): identity/signatures, transport abstraction in
-`ledger.py`/`engine.py` (today `peers.url` is the key for attestations and
-`validator_weight`), relay auth/rate limits/quotas, public test relays, privacy
-(relays see metadata; private server ids are still needed for cluster routing),
-Docker/deployment.
+Open points (details in issue #42): **relay/server identity & signatures** (an
+unauthenticated client can still `relay_hello` as a new relay, inject ghost entries or
+send tasks — leases limit ghosts to ~15 s, but Ed25519-signed directory entries and
+server keys are the real fix), relay auth/rate limits/quotas, no error reply when the
+target is unreachable (caller times out), public test relays, privacy (relays see
+metadata; private server ids are still needed for cluster routing — private entries
+are only hidden from the *listings*), Docker packaging of the relay, microservice
+split (#43).
 
 ## Roadmap & open ideas
 

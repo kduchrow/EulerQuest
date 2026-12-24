@@ -269,6 +269,16 @@ def _post_json(url, payload, timeout=5):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _peer_call(url, path, payload, timeout=5):
+    """POST to a peer API path either directly (http) or through a relay (relay://<id>)."""
+    url = str(url or "").rstrip("/")
+    if url.startswith("relay://"):
+        from . import relay
+
+        return relay.peer_request(url, path, payload, timeout=timeout)
+    return _post_json(url + path, payload, timeout=timeout)
+
+
 def verify_with_peers(receipt_id):
     """Ask all peer servers to recompute one receipt; update its status."""
     row = db.one("SELECT * FROM receipts WHERE id=?", (receipt_id,))
@@ -294,7 +304,7 @@ def verify_with_peers(receipt_id):
     for peer in peers:
         verdict, detail = "error", None
         try:
-            res = _post_json(peer["url"].rstrip("/") + "/api/v1/verify/receipt", payload, timeout=5)
+            res = _peer_call(peer["url"], "/api/v1/verify/receipt", payload, timeout=5)
             if res.get("valid"):
                 verdict, detail = "confirmed", f"xp={res.get('expected_xp')}"
             else:
@@ -631,7 +641,7 @@ def _publish_checkpoint(cp, throttle_s=0):
     sent = 0
     for peer in peers:
         try:
-            _post_json(peer["url"].rstrip("/") + "/api/v1/checkpoint", payload, timeout=4)
+            _peer_call(peer["url"], "/api/v1/checkpoint", payload, timeout=4)
             sent += 1
         except Exception:  # noqa: BLE001 - a dead peer must not block a checkpoint
             pass

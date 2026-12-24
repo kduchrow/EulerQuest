@@ -11,10 +11,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (admin, auth, blitz, chat, db, duels, engine, formulas, ledger, matrix_bot, mcp,
-               mistakes, ops, prefs, topics, trophies, wolfram, xp)
+               mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.10.0"
+SERVER_VERSION = "0.11.0"
 
 
 class _RateLimiter:
@@ -290,6 +290,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/prefs":
                 user = _user_from_request(self)
                 return self._send(200, {"prefs": prefs.get(user["id"])})
+            if path == "/api/v1/relay":
+                _user_from_request(self)
+                return self._send(200, {"relay": relay.status()})
+            if path == "/api/v1/relay/directory":
+                _user_from_request(self)
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("query", [""])[0]
+                try:
+                    entries = relay.directory(query[:80])
+                except Exception as exc:  # noqa: BLE001
+                    return self._send(503, {"error": "Relais nicht erreichbar: " + str(exc)[:120], "entries": []})
+                return self._send(200, {"entries": entries})
             if path == "/api/v1/ledger":
                 user = _user_from_request(self)
                 return self._send(200, {
@@ -469,6 +480,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/prefs":
                 user = _user_from_request(self)
                 return self._send(200, {"prefs": prefs.update(user["id"], body)})
+            if path == "/api/v1/relay/discoverable":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Nur Admins", 403)
+                value = body.get("discoverable")
+                if not isinstance(value, bool):
+                    raise ApiError("discoverable muss true oder false sein")
+                relay.set_discoverable(value)
+                return self._send(200, {"relay": relay.status()})
             if path == "/api/v1/bridge/tasks":
                 _bridge_key_ok(self)
                 user = _bridge_user()

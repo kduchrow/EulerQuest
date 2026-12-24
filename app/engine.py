@@ -654,8 +654,14 @@ def federation_export():
 
 def add_friend(name, url):
     url = (url or "").strip().rstrip("/")
-    if not url.startswith("http://") and not url.startswith("https://"):
-        raise ValueError("URL muss mit http:// oder https:// beginnen")
+    if url.startswith("relay://"):
+        # peer reached through the relay cluster: relay://<server_id> (issue #42)
+        import re as _re
+
+        if not _re.fullmatch(r"relay://[A-Za-z0-9_-]{4,64}", url):
+            raise ValueError("Relay-URL muss relay://<server_id> sein")
+    elif not url.startswith("http://") and not url.startswith("https://"):
+        raise ValueError("URL muss mit http:// oder https:// beginnen (oder relay://<server_id>)")
     if db.one("SELECT id FROM peers WHERE url=?", (url,)):
         raise ValueError("Server ist schon in der Freundesliste")
     db.execute("INSERT INTO peers(name, url, added_at) VALUES(?,?,?)", (name or url, url, db.now()))
@@ -780,9 +786,14 @@ _peer_refreshing = set()
 
 
 def _peer_get(peer, timeout=1.5):
+    url = str(peer.get("url") or "")
+    if url.startswith("relay://"):
+        from . import relay
+
+        return relay.peer_request(url, "/api/v1/federation/export", None, timeout=timeout)
     import urllib.request
 
-    req = urllib.request.Request(peer["url"] + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
+    req = urllib.request.Request(url + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(512 * 1024)
     data = json.loads(raw.decode("utf-8"))
@@ -837,6 +848,14 @@ def _cache_seconds(cache_seconds=None):
         return 300
 
 
+def _error_cache_seconds():
+    """Peer error entries are retried sooner than success caches (recover after an outage)."""
+    try:
+        return max(5, int(os.environ.get("MATHQUEST_PEER_ERROR_CACHE_SECONDS", "15")))
+    except ValueError:
+        return 15
+
+
 def fetch_peer_export(peer, cache_seconds=None):
     """Return a peer's export, stale-while-revalidate.
 
@@ -853,7 +872,8 @@ def fetch_peer_export(peer, cache_seconds=None):
         except ValueError:
             entry = None
         if isinstance(entry, dict):
-            fresh = entry.get("_cached_at", 0) + cache_seconds > db.now()
+            ttl = _error_cache_seconds() if entry.get("_error") else cache_seconds
+            fresh = entry.get("_cached_at", 0) + ttl > db.now()
             if not fresh:
                 _refresh_peer_background(peer)
             if entry.get("_error"):
