@@ -377,8 +377,9 @@ def _apply_status(receipt_id):
     confirmed = len(confirmed_peers)
     weight = sum(validator_weight(u) for u in confirmed_peers)
     required = required_confirmations()
-    receipt = db.one("SELECT xp FROM receipts WHERE id=?", (receipt_id,)) or {}
+    receipt = db.one("SELECT xp, user_id, day, status FROM receipts WHERE id=?", (receipt_id,)) or {}
     xp_value = int(receipt.get("xp") or 0)
+    old_status = receipt.get("status")
     if rejected:
         status = "disputed"
     elif confirmed >= required and weight >= required and (
@@ -391,6 +392,13 @@ def _apply_status(receipt_id):
         "UPDATE receipts SET confirmations=?, status=? WHERE id=?",
         (confirmed, status, receipt_id),
     )
+    if status == "confirmed" and old_status != "confirmed":
+        # growth artifact (#50): each validated receipt mints a seed (idempotent)
+        try:
+            from . import growth
+            growth.on_receipt_confirmed(receipt.get("user_id"), receipt_id, receipt.get("day"))
+        except Exception as exc:  # noqa: BLE001 - cosmetic feature must not break verification
+            print("[growth] receipt hook error:", exc)
 
 
 def verify_pending(user_id=None, limit=20, force=False):

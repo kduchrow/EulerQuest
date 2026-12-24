@@ -121,6 +121,8 @@ MCP API key `mqk_…`).
 | POST | `/api/v1/relay/config` | admin only: `{url: "ws://…"}` (empty = off) — persist and switch the main relay at runtime |
 | POST | `/api/v1/relay/require-secret` | admin only: `{require: bool}` — private servers only accept relay tasks that carry the shared secret (creates one if missing) |
 | POST | `/api/v1/relay/secret` | admin only: `{action: "rotate"\|"clear"}` — rotate/remove the private-access secret (invite link `relay://<id>?secret=…`) |
+| GET | `/api/v1/growth` | current Geometrium run (run_seed, days, seed_count, ordered seed kinds), gallery of archived runs, unread seed count |
+| POST | `/api/v1/growth/seen` | mark the current run's seeds as seen (stops the Euler “evolved” hint until the next seed) |
 | GET/POST | `/api/v1/prefs` | per-user UI preferences (`whiteboard`: `mode` auto/fullscreen/inline, `pen_width` 1–12, `grid`, `palm`, `landscape_hint`); POST accepts a partial patch, unknown keys → 400 |
 | POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
 | POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
@@ -646,6 +648,39 @@ Undo removes the last stroke, Clear asks for confirmation. Settings live in the 
 Known limit: `screen.orientation.lock("landscape")` is only honoured in the installed PWA/fullscreen
 context; in a normal mobile browser the hint simply tells the user to rotate. There is no eraser
 (undo + clear only).
+
+## Geometrium — growth artifact instead of a flame (0.12.0, issue #50)
+
+The Duolingo-style streak flame is complemented by an own visual concept: the **Geometrium**, a deterministic geometric artifact that grows with validated progress and lives forever in a gallery.
+
+- **Seeds** are minted idempotently per `(user_id, kind, ref_id)`:
+  `day` (once per completed day: warm-up + equation done, same rule as the streak),
+  `receipt` (whenever a receipt becomes `confirmed` by peers; late confirmations count too),
+  `freeze` (a pale splitter for the missed day when the monthly streak freeze bridges it).
+  `seed = sha256("mq-growth|v1|<kind>|<ref>")` — cosmetic only, never touches XP/streak/leaderboard.
+- **Runs:** the first seed opens a run (`growth_runs`, random 16-char `run_seed`, algo version);
+  when the streak breaks the active run is archived (`ended_day`, `ended_reason='streak_broken'`)
+  and the next day starts a fresh run from zero. `growth_seeds` stores kind/day/seq per run.
+- **Migration:** on first view, users with an existing `streak` get their past `streak` days as
+  day seeds backfilled into a first run (marked seen, so no popup spam).
+- **Renderer:** completely client-side SVG (`growthSVG(runSeed, kinds)` in `index.html`), deterministic
+  from `run_seed` + ordered seed kinds: hash → PRNG → family **crystal** (k∈{4,5,6,6,6,8},
+  facet styles kite/petal/needle/diamond/leaf, core kstar/star/flower/ring, palettes 10) or
+  **bloom** (phyllotaxis, golden angle). Size and detail grow with seed count: radius
+  `0.34+0.66*(n/200)^0.42`, tiers `3+(n-10)/9`, milestone rings every 25 seeds, dendrites ≥60,
+  sparkles ≥80, lattice+satellites ≥100, jewel tips ≥120, 3rd-order filigree ≥150.
+  (The star-polygon mandala variant was dropped after review.)
+- **UI:** small icon in the stats row (`Geometrium` card, click opens the modal); after a lesson
+  that mints a seed (day completed / seed arrived) a large modal appears and animates from the
+  previous size to the new one (`growth-start` → `growth-go`, 1.1 s transition, “+N neu” badge);
+  the modal shows the current run badges (Tag / Seeds / Streak), caption and a gallery row of
+  archived runs. When new seeds arrived since the last visit (e.g. peer confirmations while
+  away), loading the app opens the modal with Euler's note: „Hey! Andere haben deinen Fortschritt
+  zertifiziert – dein Geometrium hat sich weiterentwickelt. Lern heute weiter, damit es noch
+  größer wird.“ — then `POST /api/v1/growth/seen`.
+- PoC limits: client renderer is JS-only (no server-side SVG snapshots yet); gallery thumbnails
+  are re-rendered from archived run metadata; deep runs (>200 seeds) keep growing the count but
+  geometric detail is capped (tiers ≤28, satellites 2k).
 
 ## Known PoC limits
 

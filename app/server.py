@@ -10,11 +10,11 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (admin, auth, blitz, chat, db, duels, engine, formulas, ledger, matrix_bot, mcp,
+from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, ledger, matrix_bot, mcp,
                mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.11.0"
+SERVER_VERSION = "0.12.0"
 
 
 class _RateLimiter:
@@ -301,6 +301,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:  # noqa: BLE001
                     return self._send(503, {"error": "Relais nicht erreichbar: " + str(exc)[:120], "entries": []})
                 return self._send(200, {"entries": entries})
+            if path == "/api/v1/growth":
+                user = _user_from_request(self)
+                return self._send(200, {"growth": growth.state(user["id"])})
             if path == "/api/v1/ledger":
                 user = _user_from_request(self)
                 return self._send(200, {
@@ -492,6 +495,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError("discoverable muss true oder false sein")
                 relay.set_discoverable(value)
                 return self._send(200, {"relay": relay.status(include_secret=admin.is_admin(user))})
+            if path == "/api/v1/growth/seen":
+                user = _user_from_request(self)
+                growth.mark_seen(user["id"])
+                return self._send(200, {"ok": True, "growth": growth.state(user["id"])})
             if path == "/api/v1/relay/config":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):

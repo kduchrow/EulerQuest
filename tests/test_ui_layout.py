@@ -73,7 +73,7 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("mathquest-shell-v7", sw)
+        self.assertIn("mathquest-shell-v8", sw)
 
     def test_relay_mesh_ui_markers(self):
         _, html = self._fetch("/")
@@ -87,6 +87,17 @@ class UiLayoutTests(unittest.TestCase):
             self.assertIn(marker, html, marker)
         _, css = self._fetch("/static/app.css")
         self.assertIn(".relay-entry", css)
+
+    def test_geometrium_growth_ui_markers(self):
+        _, html = self._fetch("/")
+        for marker in ('id="growthIcon"', 'class="stat stat-growth"', "function growthSVG(",
+                       "function growthParams(", "function openGrowth(", "function loadGrowth(",
+                       "function markGrowthSeen(", "function growthAfterLesson(", "function gBloom(",
+                       "function gCrystal(", "/growth/seen", 'api("/growth")', "Growth"):
+            self.assertIn(marker, html, marker)
+        _, css = self._fetch("/static/app.css")
+        for marker in (".growth-overlay", ".growth-big.growth-start", ".growth-badge", ".growth-icon svg"):
+            self.assertIn(marker, css, marker)
 
     def test_css_is_served(self):
         status, css = self._fetch("/static/app.css")
