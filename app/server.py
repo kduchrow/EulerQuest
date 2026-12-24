@@ -291,8 +291,8 @@ class Handler(BaseHTTPRequestHandler):
                 user = _user_from_request(self)
                 return self._send(200, {"prefs": prefs.get(user["id"])})
             if path == "/api/v1/relay":
-                _user_from_request(self)
-                return self._send(200, {"relay": relay.status()})
+                user = _user_from_request(self)
+                return self._send(200, {"relay": relay.status(include_secret=admin.is_admin(user))})
             if path == "/api/v1/relay/directory":
                 _user_from_request(self)
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("query", [""])[0]
@@ -307,11 +307,14 @@ class Handler(BaseHTTPRequestHandler):
                     "node": {"id": db.get_meta("node_id"), "name": db.get_meta("node_name")},
                     "engine_version": xp.ENGINE_VERSION,
                     "receipts": ledger.ledger_public(user["id"]),
-                    "attestations": db.query(
-                        "SELECT receipt_id, peer_url, verdict, detail, created_at FROM attestations "
-                        "WHERE receipt_id IN (SELECT id FROM receipts WHERE user_id=?) ORDER BY id DESC LIMIT 100",
-                        (user["id"],),
-                    ),
+                    "attestations": [
+                        {**a, "peer_url": relay.mask_url(a.get("peer_url"))}
+                        for a in db.query(
+                            "SELECT receipt_id, peer_url, verdict, detail, created_at FROM attestations "
+                            "WHERE receipt_id IN (SELECT id FROM receipts WHERE user_id=?) ORDER BY id DESC LIMIT 100",
+                            (user["id"],),
+                        )
+                    ],
                     "summary": ledger.summary(user["id"]),
                 })
             if path == "/api/v1/verify/attested":
@@ -488,7 +491,37 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(value, bool):
                     raise ApiError("discoverable muss true oder false sein")
                 relay.set_discoverable(value)
-                return self._send(200, {"relay": relay.status()})
+                return self._send(200, {"relay": relay.status(include_secret=admin.is_admin(user))})
+            if path == "/api/v1/relay/config":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Nur Admins", 403)
+                url = body.get("url")
+                if not isinstance(url, str):
+                    raise ApiError("url muss ein String sein (leer = aus)")
+                relay.set_url(url)
+                return self._send(200, {"relay": relay.status(include_secret=True)})
+            if path == "/api/v1/relay/require-secret":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Nur Admins", 403)
+                value = body.get("require")
+                if not isinstance(value, bool):
+                    raise ApiError("require muss true oder false sein")
+                relay.set_require_secret(value)
+                return self._send(200, {"relay": relay.status(include_secret=True)})
+            if path == "/api/v1/relay/secret":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Nur Admins", 403)
+                action = body.get("action")
+                if action == "rotate":
+                    relay.rotate_secret()
+                elif action == "clear":
+                    relay.clear_secret()
+                else:
+                    raise ApiError("action muss rotate oder clear sein")
+                return self._send(200, {"relay": relay.status(include_secret=True)})
             if path == "/api/v1/bridge/tasks":
                 _bridge_key_ok(self)
                 user = _bridge_user()

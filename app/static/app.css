@@ -112,4 +112,10 @@ body.wb-open { overflow: hidden; }
 .wb-foot input { flex: 1 1 140px; min-width: 0; }
 .pref-toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; }
 .card select { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 8px 10px; font-size: 15px; }
+/* --- 0.11.0: relay / mesh card --- */
+.relay-status { line-height: 1.7; }
+.relay-status code { font-size: 12px; word-break: break-all; }
+.relay-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; margin-top: 6px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.relay-entry code { font-size: 12px; }
 .next-row { display: flex; justify-content: flex-end; margin-top: 12px; }

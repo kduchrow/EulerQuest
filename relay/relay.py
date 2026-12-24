@@ -51,12 +51,15 @@ def max_hops_for(cluster_size: int) -> int:
 
 
 class Relay:
-    def __init__(self, relay_id: str, host: str = "127.0.0.1", port: int = 0, peers: list[str] | None = None):
+    def __init__(self, relay_id: str, host: str = "127.0.0.1", port: int = 0, peers: list[str] | None = None,
+                 advertise: str = ""):
         self.relay_id = relay_id
         self.host = host
         self.requested_port = port
         self.peer_urls = list(peers or [])
+        self.advertise = advertise.strip()
         self.port: int | None = None
+        self.relay_urls: dict[str, str] = {}  # relay_id -> advertised ws:// URL (discovery for UI)
 
         self.servers: dict[str, object] = {}        # server_id -> ws (owned, registered here)
         self.server_meta: dict[str, dict] = {}      # server_id -> meta (owned)
@@ -79,6 +82,9 @@ class Relay:
             self._handler, self.host, self.requested_port, max_size=MAX_MESSAGE_BYTES
         )
         self.port = self._server.sockets[0].getsockname()[1]
+        if not self.advertise:
+            host = self.host if self.host not in ("0.0.0.0", "::") else "127.0.0.1"
+            self.advertise = f"ws://{host}:{self.port}"
         for url in self.peer_urls:
             self._dial_tasks.append(asyncio.create_task(self._dial(url)))
         self._housekeeping = asyncio.create_task(self._heartbeat_loop())
@@ -133,6 +139,13 @@ class Relay:
                 await ws.send(json.dumps(msg))
         except Exception:
             pass
+
+    def _learn_url(self, rid, url):
+        if not isinstance(rid, str) or not isinstance(url, str) or rid == self.relay_id:
+            return
+        url = url.strip().rstrip("/")
+        if len(url) <= 200 and (url.startswith("ws://") or url.startswith("wss://")):
+            self.relay_urls[rid] = url
 
     def _touch_relay(self, rid: str):
         """Refresh the lease of a relay we hear from DIRECTLY (sender id only)."""
@@ -217,7 +230,7 @@ class Relay:
             try:
                 ws = await websockets.connect(url, open_timeout=3, max_size=MAX_MESSAGE_BYTES)
                 await self._send(ws, {
-                    "type": "relay_hello", "relay_id": self.relay_id,
+                    "type": "relay_hello", "relay_id": self.relay_id, "url": self.advertise,
                     "relays": sorted(self.known_relays), "max_hops": self.max_hops(),
                 })
             except Exception:
@@ -268,8 +281,9 @@ class Relay:
         for other in hello.get("relays") or []:
             self._learn_relay(other)
         self._touch_relay(rid)
+        self._learn_url(rid, hello.get("url"))
         await self._send(ws, {
-            "type": "relay_hello_ack", "relay_id": self.relay_id,
+            "type": "relay_hello_ack", "relay_id": self.relay_id, "url": self.advertise,
             "relays": sorted(self.known_relays), "max_hops": self.max_hops(),
         })
         # tell every linked relay (including the new one) our current relay list + nodes,
@@ -299,6 +313,7 @@ class Relay:
                 if rid:
                     self.relays.setdefault(rid, ws)
                     self._touch_relay(rid)
+                    self._learn_url(rid, msg.get("url"))
                     for other in msg.get("relays") or []:
                         self._learn_relay(other)
             elif t == "relay_directory":
@@ -497,8 +512,10 @@ class Relay:
         if t == "ping":
             await self._send(ws, {"type": "pong", "relay_id": self.relay_id})
         elif t == "relay_info":
+            urls = {rid: url for rid, url in self.relay_urls.items() if rid in self.known_relays}
             await self._send(ws, {
                 "type": "relay_info", "relay_id": self.relay_id, "port": self.port,
+                "url": self.advertise, "relay_urls": urls,
                 "known_relays": sorted(self.known_relays), "cluster_size": self.cluster_size(),
                 "max_hops": self.max_hops(), "servers_here": sorted(self.servers),
             })
@@ -558,7 +575,7 @@ class Relay:
 
 
 async def _main(args):
-    relay = Relay(args.id, host=args.host, port=args.port, peers=args.peer or [])
+    relay = Relay(args.id, host=args.host, port=args.port, peers=args.peer or [], advertise=args.advertise)
     await relay.start()
     print(f"relay {relay.relay_id} listening on {relay.url()} peers={args.peer or []}", flush=True)
     try:
@@ -574,6 +591,7 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--peer", action="append", help="ws://host:port of another relay (repeatable)")
+    p.add_argument("--advertise", default="", help="ws:// URL other nodes/UI should use to reach this relay")
     args = p.parse_args()
     try:
         asyncio.run(_main(args))
