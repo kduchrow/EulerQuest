@@ -29,18 +29,25 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import time
 import uuid
 
 import websockets
 
 SEEN_TTL = 30.0
+# A single WebSocket message can carry a full peer export (federation/export). The
+# websockets default of 1 MiB closes the connection on larger exports -> raise it.
+MAX_MESSAGE_BYTES = int(os.environ.get("MATHQUEST_RELAY_MAX_BYTES", str(8 * 1024 * 1024)))
+HEARTBEAT_INTERVAL = 4.0
+LEASE_TTL = 15.0  # a relay/directory origin not heard of for this long is dropped
+HOP_CAP = int(os.environ.get("MATHQUEST_RELAY_HOP_CAP", "6"))
 
 
 def max_hops_for(cluster_size: int) -> int:
-    """Hop budget for relay-to-relay forwarding: max(1, ceil(log2(N)))."""
+    """Hop budget for relay-to-relay forwarding: max(1, ceil(log2(N))), capped."""
     n = max(1, int(cluster_size))
-    return max(1, int(math.ceil(math.log2(n))))
+    return min(max(1, int(os.environ.get("MATHQUEST_RELAY_HOP_CAP", "6"))), max(1, int(math.ceil(math.log2(n)))))
 
 
 class Relay:
@@ -57,19 +64,29 @@ class Relay:
         self.known_relays: set[str] = {relay_id}    # self + directly linked relays
         self.directory: dict[str, dict] = {}        # server_id -> {.., "relay": home relay id}
         self.seen: dict[str, float] = {}
+        self._seen_relays: dict[str, float] = {}   # heartbeat lease per relay id
+        self._seen_origins: dict[str, float] = {}  # directory freshness per origin relay
         self._send_locks: dict[object, asyncio.Lock] = {}
         self._server = None
+        self._housekeeping: asyncio.Task | None = None
         self._dial_tasks: list[asyncio.Task] = []
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self):
-        self._server = await websockets.serve(self._handler, self.host, self.requested_port)
+        self._seen_relays[self.relay_id] = time.time()
+        self._seen_origins[self.relay_id] = time.time()
+        self._server = await websockets.serve(
+            self._handler, self.host, self.requested_port, max_size=MAX_MESSAGE_BYTES
+        )
         self.port = self._server.sockets[0].getsockname()[1]
         for url in self.peer_urls:
             self._dial_tasks.append(asyncio.create_task(self._dial(url)))
+        self._housekeeping = asyncio.create_task(self._heartbeat_loop())
         return self
 
     async def stop(self):
+        if self._housekeeping is not None:
+            self._housekeeping.cancel()
         for t in self._dial_tasks:
             t.cancel()
         for ws in list(self.relays.values()) + list(self.servers.values()):
@@ -117,6 +134,71 @@ class Relay:
         except Exception:
             pass
 
+    def _touch_relay(self, rid: str):
+        """Refresh the lease of a relay we hear from DIRECTLY (sender id only)."""
+        if not isinstance(rid, str) or not rid or rid == self.relay_id:
+            return
+        now = time.time()
+        self._seen_relays[rid] = now
+        self.known_relays.add(rid)
+
+    def _learn_relay(self, rid: str):
+        """Remember a relay id learned indirectly (no lease refresh -> expires if silent)."""
+        if not isinstance(rid, str) or not rid or rid == self.relay_id:
+            return
+        self._seen_relays.setdefault(rid, time.time())
+        self.known_relays.add(rid)
+
+    async def _heartbeat_loop(self):
+        """Refresh presence leases and drop relays/directories that went silent."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_INTERVAL)
+            try:
+                self._beats = getattr(self, "_beats", 0) + 1
+                if self._beats % 3 == 0:
+                    for sid in list(self.server_meta):
+                        if self.directory.get(sid, {}).get("relay") != self.relay_id:
+                            self._sync_directory_entry(sid)
+                    await self._broadcast_directory()
+                for rid, ws in list(self.relays.items()):
+                    await self._send(ws, {
+                        "type": "relay_heartbeat", "relay_id": self.relay_id,
+                        "relays": sorted(self.known_relays),
+                    })
+                now = time.time()
+                self._seen_relays[self.relay_id] = now
+                for rid in sorted(list(self.relays)):
+                    self._seen_relays[rid] = now
+                changed_relays = False
+                for rid in list(self.known_relays):
+                    if rid == self.relay_id or rid in self.relays:
+                        continue
+                    if now - self._seen_relays.get(rid, 0) > LEASE_TTL:
+                        self.known_relays.discard(rid)
+                        self._seen_relays.pop(rid, None)
+                        changed_relays = True
+                # expire directory entries owned by a relay that dropped out of the cluster
+                stale_origins = {e.get("relay") for e in self.directory.values()
+                                 if e.get("relay") != self.relay_id and e.get("relay") not in self.known_relays}
+                for origin in stale_origins:
+                    for sid in [sid for sid, e in self.directory.items() if e.get("relay") == origin]:
+                        self.directory.pop(sid, None)
+                    await self._broadcast_directory()
+                for sid in list(self.server_meta):
+                    if self.directory.get(sid, {}).get("relay") != self.relay_id:
+                        self._sync_directory_entry(sid)
+                        await self._broadcast_directory()
+                if changed_relays:
+                    for rid, ws in list(self.relays.items()):
+                        await self._send(ws, {
+                            "type": "relay_heartbeat", "relay_id": self.relay_id,
+                            "relays": sorted(self.known_relays),
+                        })
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - housekeeping must never die
+                pass
+
     async def _broadcast_directory(self, exclude: str | None = None):
         nodes = self._owned_snapshot()
         budget = self.max_hops()
@@ -133,7 +215,7 @@ class Relay:
         """Dial a peer relay, keep the link alive by reconnecting."""
         while True:
             try:
-                ws = await websockets.connect(url, open_timeout=3)
+                ws = await websockets.connect(url, open_timeout=3, max_size=MAX_MESSAGE_BYTES)
                 await self._send(ws, {
                     "type": "relay_hello", "relay_id": self.relay_id,
                     "relays": sorted(self.known_relays), "max_hops": self.max_hops(),
@@ -184,9 +266,8 @@ class Relay:
             return
         self.relays[rid] = ws
         for other in hello.get("relays") or []:
-            if isinstance(other, str) and other != self.relay_id:
-                self.known_relays.add(other)
-        self.known_relays.add(rid)
+            self._learn_relay(other)
+        self._touch_relay(rid)
         await self._send(ws, {
             "type": "relay_hello_ack", "relay_id": self.relay_id,
             "relays": sorted(self.known_relays), "max_hops": self.max_hops(),
@@ -217,17 +298,19 @@ class Relay:
                 rid = msg.get("relay_id")
                 if rid:
                     self.relays.setdefault(rid, ws)
-                    if rid != self.relay_id:
-                        self.known_relays.add(rid)
+                    self._touch_relay(rid)
                     for other in msg.get("relays") or []:
-                        if isinstance(other, str) and other != self.relay_id:
-                            self.known_relays.add(other)
+                        self._learn_relay(other)
             elif t == "relay_directory":
                 await self._on_relay_directory(ws, msg)
             elif t == "relay_task":
                 await self._on_relay_task(ws, msg)
             elif t == "relay_result":
                 await self._on_relay_result(ws, msg)
+            elif t == "relay_heartbeat":
+                self._touch_relay(msg.get("relay_id"))
+                for other in msg.get("relays") or []:
+                    self._learn_relay(other)
 
     async def _on_relay_directory(self, ws_from, msg: dict):
         origin = msg.get("origin")
@@ -235,8 +318,11 @@ class Relay:
             return
         if self._is_dup(msg.get("msg_id")):
             return
+        self._learn_relay(origin)
+        for rid in msg.get("relays") or []:
+            self._learn_relay(rid)
         hops = int(msg.get("hops") or 0) + 1
-        budget = int(msg.get("budget") or 0)
+        budget = min(int(msg.get("budget") or 0), self.max_hops())
         if hops > budget:
             return  # hop budget exhausted — drop
         nodes = msg.get("nodes") or []
@@ -249,6 +335,16 @@ class Relay:
             }
             for n in nodes if isinstance(n, dict) and n.get("server_id")
         }
+        # colliding id: never let a foreign origin overwrite a live home (server on this relay
+        # or on a relay still in the cluster) — identity/signing is the real fix, see issue #42
+        for sid in list(new):
+            cur = self.directory.get(sid)
+            if sid in self.server_meta and origin != self.relay_id:
+                new.pop(sid)
+            elif cur and cur.get("relay") not in (origin, None) and (
+                cur.get("relay") == self.relay_id or cur.get("relay") in self.known_relays
+            ):
+                new.pop(sid)
         seen_new = bool(new != old)
         for rid in msg.get("relays") or []:
             if isinstance(rid, str) and rid != self.relay_id and rid not in self.known_relays:
@@ -273,7 +369,7 @@ class Relay:
             return
         target, src = msg.get("target"), msg.get("src")
         hops = int(msg.get("hops") or 0) + 1
-        budget = int(msg.get("budget") or 0)
+        budget = min(int(msg.get("budget") or 0), self.max_hops())
         if hops > budget:
             return  # hop budget exhausted — drop
         if target in self.servers:
@@ -293,7 +389,7 @@ class Relay:
             return
         target, src = msg.get("target"), msg.get("src")
         hops = int(msg.get("hops") or 0) + 1
-        budget = int(msg.get("budget") or 0)
+        budget = min(int(msg.get("budget") or 0), self.max_hops())
         if hops > budget:
             return  # hop budget exhausted — drop
         if target in self.servers:
@@ -321,9 +417,10 @@ class Relay:
 
     # ------------------------------------------------------------------ server side
     async def _on_register(self, ws, msg: dict):
-        sid = str(msg.get("server_id") or "").strip()[:64]
-        if len(sid) < 4:
-            await self._send(ws, {"type": "error", "error": "server_id required (>=4 chars)"})
+        try:
+            sid, name, caps, disc = self._validate_register(msg)
+        except ValueError as exc:
+            await self._send(ws, {"type": "error", "error": str(exc)})
             await ws.close(code=1008)
             return
         # one active connection per server_id: the newest registration wins
@@ -335,10 +432,7 @@ class Relay:
                 pass
         self.servers[sid] = ws
         self.server_meta[sid] = {
-            "server_id": sid,
-            "name": str(msg.get("name") or sid)[:80],
-            "caps": [str(c)[:32] for c in (msg.get("caps") or [])][:12],
-            "discoverable": bool(msg.get("discoverable", False)),
+            "server_id": sid, "name": name, "caps": caps, "discoverable": disc,
         }
         ws._mq_server_id = sid
         await self._send(ws, {
@@ -347,6 +441,28 @@ class Relay:
         })
         self._sync_directory_entry(sid)
         await self._broadcast_directory()
+
+    @staticmethod
+    def _validate_register(msg: dict):
+        """Reject malformed registrations instead of coercing them into garbage."""
+        sid = msg.get("server_id")
+        if not isinstance(sid, str) or not (4 <= len(sid.strip()) <= 64) or not all(
+            c.isalnum() or c in "_-" for c in sid.strip()
+        ):
+            raise ValueError("server_id must be 4-64 chars [A-Za-z0-9_-]")
+        sid = sid.strip()
+        name = msg.get("name", sid)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be a non-empty string")
+        name = name.strip()[:80]
+        caps = msg.get("caps", [])
+        if not isinstance(caps, list) or any(not isinstance(c, str) for c in caps):
+            raise ValueError("caps must be a list of strings")
+        caps = [c[:32] for c in caps][:12]
+        disc = msg.get("discoverable", False)
+        if not isinstance(disc, bool):
+            raise ValueError("discoverable must be true or false")
+        return sid, name, caps, disc
 
     def _sync_directory_entry(self, sid: str):
         meta = self.server_meta.get(sid)
@@ -387,9 +503,13 @@ class Relay:
                 "max_hops": self.max_hops(), "servers_here": sorted(self.servers),
             })
         elif t == "set_discoverable":
-            self.server_meta[sid]["discoverable"] = bool(msg.get("discoverable"))
+            value = msg.get("discoverable")
+            if not isinstance(value, bool):
+                await self._send(ws, {"type": "error", "error": "discoverable must be true or false"})
+                return
+            self.server_meta[sid]["discoverable"] = value
             self._sync_directory_entry(sid)
-            await self._send(ws, {"type": "ok", "discoverable": self.server_meta[sid]["discoverable"]})
+            await self._send(ws, {"type": "ok", "discoverable": value})
             await self._broadcast_directory()
         elif t == "directory":
             q = str(msg.get("query") or "").strip().lower()

@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+import websockets  # noqa: E402
+
 from client import RelayClient  # noqa: E402
 from relay import Relay, max_hops_for  # noqa: E402
 
@@ -201,9 +203,53 @@ async def _no_entry(client, sid):
     return all(e["server_id"] != sid for e in await client.directory())
 
 
+async def scenario_validation():
+    """Schema strictness, hop cap and big-payload pass-through on one relay."""
+    out = {"scenario": "validation", "checks": {}}
+    out["checks"]["hop_cap_math"] = (
+        [max_hops_for(n) for n in (1, 2, 4, 8, 16, 64, 1000)] == [1, 1, 2, 3, 4, 6, 6]
+    )
+    relay = await Relay("v1", port=free_port()).start()
+    try:
+        bad = [
+            {"type": "register", "server_id": "x"},
+            {"type": "register", "server_id": 12345678},
+            {"type": "register", "server_id": "okid", "caps": "validator"},
+            {"type": "register", "server_id": "okid", "discoverable": "false"},
+            {"type": "register", "server_id": "okid", "name": {"x": 1}},
+        ]
+        rejected = True
+        for msg in bad:
+            ws = await websockets.connect(relay.url(), max_size=None)
+            await ws.send(json.dumps(msg))
+            try:
+                rep = json.loads(await asyncio.wait_for(ws.recv(), timeout=3))
+            except Exception:
+                rep = {"type": "error"}
+            if rep.get("type") != "error":
+                rejected = False
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        out["checks"]["invalid_register_rejected"] = rejected
+
+        a = await make_client(relay.url(), "val-a")
+        b = await make_client(relay.url(), "val-b")
+        b.task_handler = lambda _f, pl: _const({"size": len(pl.get("blob", ""))})
+        await asyncio.sleep(0.2)
+        res = await a.send_task("val-b", {"op": "ping", "blob": "a" * 1_300_000}, timeout=8)
+        out["checks"]["large_payload_1_3mb"] = res.get("payload") == {"size": 1_300_000}
+        await a.close()
+        await b.close()
+    finally:
+        await relay.stop()
+    return out
+
+
 async def main():
     results = []
-    for fn in (scenario_mesh, scenario_star, scenario_chain):
+    for fn in (scenario_mesh, scenario_star, scenario_chain, scenario_validation):
         results.append(await fn())
     print(json.dumps(results, indent=2, ensure_ascii=False))
     failed = []

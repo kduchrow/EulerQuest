@@ -23,11 +23,12 @@ def load_env(path=None):
 
 load_env()
 
-from app import db, matrix_bot, server  # noqa: E402
+from app import db, matrix_bot, relay, server  # noqa: E402
 
 
 def main():
     db.init_db()
+    relay.start()
     if os.environ.get("MATHQUEST_MATRIX_ENABLED", "1") == "1":
         matrix_bot.start_scheduler()
         matrix_bot.start_background()
