@@ -573,17 +573,22 @@ function applyBoardPrefs() {
 }
 
 // ---------------------------------------------------------------- whiteboard
-let WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+let WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null, tool: "pen", pressSum: 0, pressN: 0, ptType: "" };
 let WB_OVERLAY = null;
+let WB_KEYHANDLER = null;
 
 function wbKey(lessonId) { return "mq_wb_" + lessonId; }
 
 function wbToolsHtml(withOverlayTools) {
   let html = `<button class="wb-swatch" data-color="#e8eefc" style="background:#e8eefc" title="Weiß" onclick="wbColor('#e8eefc')"></button>
+    <button class="wb-swatch" data-color="#ff6b81" style="background:#ff6b81" title="Rot" onclick="wbColor('#ff6b81')"></button>
     <button class="wb-swatch" data-color="#7cf0b4" style="background:#7cf0b4" title="Grün" onclick="wbColor('#7cf0b4')"></button>
     <button class="wb-swatch" data-color="#ffc857" style="background:#ffc857" title="Gelb" onclick="wbColor('#ffc857')"></button>
-    <button class="ghost small" onclick="wbUndo()">↶ Undo</button>
-    <button class="ghost small" onclick="wbClear()">Leeren</button>`;
+    <button class="wb-swatch" data-color="#7cc8ff" style="background:#7cc8ff" title="Blau" onclick="wbColor('#7cc8ff')"></button>
+    <button class="ghost small" id="wbEraserBtn" onclick="wbToggleEraser()" title="Radierer (E)">🩹 Radierer</button>
+    <button class="ghost small" onclick="wbUndo()" title="Undo (Strg+Z)">↶ Undo</button>
+    <button class="ghost small" onclick="wbClear()">Leeren</button>
+    <button class="ghost small" onclick="wbExportPng()" title="Als PNG herunterladen">⬇ PNG</button>`;
   if (withOverlayTools) {
     html += `<button class="ghost small hidden" id="wbRotate" onclick="wbRotate()" title="Querformat (installierte App)">↻ Quer</button>
       <span class="muted hidden" id="wbLandHint" style="font-size:12px">📱 Quer halten = mehr Platz</span>`;
@@ -606,7 +611,7 @@ function wbLoad(key) {
         pts = pts.map((p) => [p[0] / 1000, p[1] / 400]);
         migrated = true;
       }
-      out.push({ c: s.c || "#e8eefc", w: Number(s.w) || 3, p: pts });
+      out.push({ c: s.c || "#e8eefc", w: Number(s.w) || 3, p: pts, erase: !!s.erase });
     });
     if (migrated) { try { localStorage.setItem(key, JSON.stringify(out)); } catch (e) {} }
     return out;
@@ -633,23 +638,33 @@ function sizeBoard() {
   WB.cssW = r.width;
 }
 
+function wbBaseWidth() { return Number((PREFS.whiteboard || {}).pen_width) || 4; }
+function wbCurrentWidth() { return WB.tool === "eraser" ? Math.max(14, wbBaseWidth() * 2.8) : wbBaseWidth(); }
+
 function wbRedraw() {
   const ctx = WB.ctx, canvas = WB.canvas;
   if (!ctx || !canvas) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const scale = canvas.width / Math.max(1, WB.cssW);
-  const draw = (pts, color, wCss) => {
+  const draw = (pts, color, wCss, erase) => {
     if (!pts || pts.length < 2) return;
-    ctx.strokeStyle = color || "#e8eefc";
+    if (erase) {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.strokeStyle = "rgba(0,0,0,1)";
+    } else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.strokeStyle = color || "#e8eefc";
+    }
     ctx.lineWidth = Math.max(1, (Number(wCss) || 4) * scale);
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.beginPath();
     ctx.moveTo(pts[0][0] * canvas.width, pts[0][1] * canvas.height);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * canvas.width, pts[i][1] * canvas.height);
     ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
   };
-  (WB.strokes || []).forEach((s) => draw(s.p, s.c, s.w));
-  if (WB.cur) draw(WB.cur, WB.color, (PREFS.whiteboard || {}).pen_width);
+  (WB.strokes || []).forEach((s) => draw(s.p, s.c, s.w, !!s.erase));
+  if (WB.cur) draw(WB.cur, WB.color, WB.drawing ? wbCurrentWidth() : wbBaseWidth(), WB.tool === "eraser");
 }
 
 function attachBoard(canvas, lessonId) {
@@ -658,8 +673,13 @@ function attachBoard(canvas, lessonId) {
   if (!ctx) return;
   if (WB.ro) { try { WB.ro.disconnect(); } catch (e) {} }
   WB = { key: wbKey(lessonId), lessonId, canvas, ctx, strokes: wbLoad(wbKey(lessonId)), cur: null,
-         color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+         color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null,
+         tool: WB.tool === "eraser" ? "eraser" : "pen", pressSum: 0, pressN: 0, ptType: "" };
   const palm = (PREFS.whiteboard || {}).palm !== false;
+  const pressOf = (e) => {
+    if (e.pointerType === "pen") { const p = Number(e.pressure); return (isFinite(p) && p > 0) ? Math.min(1, p) : 0.5; }
+    return 1;
+  };
   const pt = (e) => {
     const r = canvas.getBoundingClientRect();
     return [(e.clientX - r.left) / Math.max(1, r.width), (e.clientY - r.top) / Math.max(1, r.height)];
@@ -669,24 +689,36 @@ function attachBoard(canvas, lessonId) {
     return palm && e.pointerType === "touch" && performance.now() - WB.penAt < 1500;
   };
   canvas.onpointerdown = (e) => {
+    if (e.pointerType === "mouse" && e.button && e.button !== 0) return;  // left button only
     if (palmBlocked(e)) return;
     e.preventDefault();
     if (canvas.setPointerCapture) { try { canvas.setPointerCapture(e.pointerId); } catch (err) {} }
-    WB.drawing = true; WB.cur = [pt(e)]; wbRedraw();
+    WB.drawing = true; WB.cur = [pt(e)];
+    WB.pressSum = pressOf(e); WB.pressN = 1; WB.ptType = e.pointerType || "";
+    wbRedraw();
   };
   canvas.onpointermove = (e) => {
     if (!WB.drawing) return;
     if (palm && e.pointerType === "touch" && performance.now() - WB.penAt < 1500) return;
-    e.preventDefault(); WB.cur.push(pt(e)); wbRedraw();
+    e.preventDefault(); WB.cur.push(pt(e));
+    WB.pressSum += pressOf(e); WB.pressN += 1;
+    wbRedraw();
   };
   const end = () => {
     if (!WB.drawing) return;
     WB.drawing = false;
     if (WB.cur && WB.cur.length > 1) {
-      WB.strokes.push({ c: WB.color, w: Number((PREFS.whiteboard || {}).pen_width) || 4, p: WB.cur });
+      const erase = WB.tool === "eraser";
+      let width = wbBaseWidth();
+      if (erase) width = Math.max(14, wbBaseWidth() * 2.8);
+      else if (WB.ptType === "pen" && WB.pressN > 0) {
+        const avg = Math.max(0, Math.min(1, WB.pressSum / WB.pressN));
+        width = Math.max(1, Math.round(wbBaseWidth() * (0.45 + 1.15 * avg) * 100) / 100);
+      }
+      WB.strokes.push({ c: WB.color, w: width, p: WB.cur, erase: erase });
       if (WB.strokes.length > 400) WB.strokes.splice(0, WB.strokes.length - 400);
     }
-    WB.cur = null; wbPersist(); wbRedraw(); updateBoardToggle();
+    WB.cur = null; WB.pressSum = 0; WB.pressN = 0; wbPersist(); wbRedraw(); updateBoardToggle();
   };
   canvas.onpointerup = end; canvas.onpointercancel = end; canvas.onpointerleave = end;
   if (window.ResizeObserver) {
@@ -694,6 +726,7 @@ function attachBoard(canvas, lessonId) {
     WB.ro.observe(canvas.parentElement);
   }
   wbColor(WB.color);
+  wbSyncTools();
   sizeBoard();
   wbRedraw();
 }
@@ -753,17 +786,27 @@ function openBoardOverlay(lessonId) {
   updateOrientationHint(ov);
   window.addEventListener("resize", onBoardResize);
   window.addEventListener("orientationchange", onBoardResize);
+  WB_KEYHANDLER = (e) => {
+    if (!WB_OVERLAY) return;
+    if (e.key === "Escape") { e.preventDefault(); closeBoardOverlay(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) { e.preventDefault(); wbUndo(); }
+    else if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.metaKey && !(e.target && /INPUT|TEXTAREA/.test(e.target.tagName))) {
+      e.preventDefault(); wbToggleEraser();
+    }
+  };
+  document.addEventListener("keydown", WB_KEYHANDLER);
 }
 
 function closeBoardOverlay() {
   window.removeEventListener("resize", onBoardResize);
   window.removeEventListener("orientationchange", onBoardResize);
+  if (WB_KEYHANDLER) { document.removeEventListener("keydown", WB_KEYHANDLER); WB_KEYHANDLER = null; }
   if (WB_OVERLAY && WB_OVERLAY.el && WB_OVERLAY.el.parentNode) WB_OVERLAY.el.parentNode.removeChild(WB_OVERLAY.el);
   WB_OVERLAY = null;
   document.body.classList.remove("wb-open");
   if (WB.ro) { try { WB.ro.disconnect(); } catch (e) {} }
   WB.drawing = false;
-  WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+  WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null, tool: "pen", pressSum: 0, pressN: 0, ptType: "" };
   const active = getActiveLesson();
   const inlineCanvas = $("wbCanvas");
   if (active && inlineCanvas && BOARD_KINDS.includes(active.kind)) attachBoard(inlineCanvas, active.id);
@@ -817,9 +860,44 @@ async function wbSubmit() {
   await submit(lessonId);
 }
 
+function wbSyncTools() {
+  document.querySelectorAll("#wbEraserBtn").forEach((b) => b.classList.toggle("active", WB.tool === "eraser"));
+  document.querySelectorAll(".wb-swatch").forEach((b) => b.classList.toggle("active", WB.tool !== "eraser" && b.dataset.color === WB.color));
+}
+
 function wbColor(c) {
   WB.color = c;
-  document.querySelectorAll(".wb-swatch").forEach((b) => b.classList.toggle("active", b.dataset.color === c));
+  WB.tool = "pen";
+  wbSyncTools();
+}
+
+function wbToggleEraser() {
+  WB.tool = (WB.tool === "eraser") ? "pen" : "eraser";
+  wbSyncTools();
+}
+
+function wbExportPng() {
+  const canvas = WB.canvas;
+  if (!canvas || !WB.key) return;
+  try {
+    const tmp = document.createElement("canvas");
+    tmp.width = canvas.width; tmp.height = canvas.height;
+    const tctx = tmp.getContext("2d");
+    tctx.fillStyle = "#0f1524";
+    tctx.fillRect(0, 0, tmp.width, tmp.height);
+    const scale = canvas.width / Math.max(1, WB.cssW);
+    if ((PREFS.whiteboard || {}).grid !== false) {
+      tctx.strokeStyle = "rgba(124,240,180,.10)"; tctx.lineWidth = 1;
+      const step = 24 * scale;
+      for (let x = 0; x < tmp.width; x += step) { tctx.beginPath(); tctx.moveTo(x, 0); tctx.lineTo(x, tmp.height); tctx.stroke(); }
+      for (let y = 0; y < tmp.height; y += step) { tctx.beginPath(); tctx.moveTo(0, y); tctx.lineTo(tmp.width, y); tctx.stroke(); }
+    }
+    tctx.drawImage(canvas, 0, 0);
+    const a = document.createElement("a");
+    a.download = "notizbrett-" + String(WB.lessonId || "board").slice(0, 24) + ".png";
+    a.href = tmp.toDataURL("image/png");
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { window.alert("Export fehlgeschlagen: " + e.message); }
 }
 
 function wbUndo() {

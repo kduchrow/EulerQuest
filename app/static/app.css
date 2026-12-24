@@ -143,3 +143,4 @@ body.wb-open { overflow: hidden; }
 .growth-gallery { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
 .growth-gallery .gg { flex: 0 0 96px; text-align: center; font-size: 11px; color: var(--muted); }
 .growth-gallery .gg svg { width: 92px; height: 92px; display: block; background: #0b0a1a; border-radius: 12px; border: 1px solid var(--line); }
+.wb-tools button.active { background: var(--accent); border-color: var(--accent); color: #fff; }

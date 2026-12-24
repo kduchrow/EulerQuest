@@ -649,6 +649,19 @@ Known limit: `screen.orientation.lock("landscape")` is only honoured in the inst
 context; in a normal mobile browser the hint simply tells the user to rotate. There is no eraser
 (undo + clear only).
 
+## Notizbrett tools: Radierer, Stiftdruck, mehr Farben, PNG-Export, Tastatur (0.13.0, issue #45)
+
+- **Mehr Farben**: Weiß, Rot (#ff6b81), Grün, Gelb, Blau (#7cc8ff) als Swatches im Toolbar (Overlay und inline).
+- **Radierer**: Tool-Umschalter (Button „🩹 Radierer“ oder Taste `E`); Radier-Striche werden als `{erase:true,p:…}` gespeichert
+  und beim Redraw mit `globalCompositeOperation="destination-out"` gezeichnet (echtes Ausradieren bis aufs Raster),
+  Standardbreite `max(14, pen_width*2.8)`. Rückgängig mit Undo.
+- **Stiftdruck**: Bei `pointerType === "pen"` skaliert die Strichbreite mit dem mittleren Druck (`pen_width * (0.45 + 1.15*avg_pressure)`);
+  Maus/Touch bleiben konstant. Alte gespeicherte Striche bleiben kompatibel (ohne `erase`/Druck).
+- **PNG-Export**: „⬇ PNG“ erzeugt ein PNG (dunkler Hintergrund + optionales Raster + Zeichnung) als Download `notizbrett-<lesson>.png`.
+- **Tastatur (Overlay)**: `Esc` schließen, `Strg/Cmd+Z` Undo, `E` Radierer umschalten. Maus zeichnet nur mit linker Taste.
+- Tests: `tests/test_ui_layout.py` Marker + Browser-Test (5 Swatches, Eraser-Pixel 255→0, Druck 2.72 vs 6.17 vs 4.0,
+  Undo, PNG data-URL, Esc schließt).
+
 ## Geometrium — growth artifact instead of a flame (0.12.0, issue #50)
 
 The Duolingo-style streak flame is complemented by an own visual concept: the **Geometrium**, a deterministic geometric artifact that grows with validated progress and lives forever in a gallery.
