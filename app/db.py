@@ -262,7 +262,7 @@ def _migrate(conn):
         pass
 
 
-MODULE_SCHEMA_MODULES = ("mistakes", "trophies", "formulas", "blitz", "duels", "arcs")
+MODULE_SCHEMA_MODULES = ("mistakes", "trophies", "formulas", "blitz", "duels", "arcs", "prefs")
 
 
 def _ensure_module_schemas():
