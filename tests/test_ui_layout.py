@@ -73,7 +73,17 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("mathquest-shell-v5", sw)
+        self.assertIn("mathquest-shell-v6", sw)
+
+    def test_relay_mesh_ui_markers(self):
+        _, html = self._fetch("/")
+        for marker in ('id="relayCard"', 'id="relayStatus"', 'id="relayDiscoverable"', 'id="relayUrl"',
+                       'id="relayQuery"', 'id="relayDirList"', "function loadRelay(", "function renderRelayCard(",
+                       "function saveRelayUrl(", "function saveRelayDiscoverable(", "function searchRelayDirectory(",
+                       "function addRelayFriend(", "/relay/config", "/relay/discoverable", "/relay/directory"):
+            self.assertIn(marker, html, marker)
+        _, css = self._fetch("/static/app.css")
+        self.assertIn(".relay-entry", css)
 
     def test_css_is_served(self):
         status, css = self._fetch("/static/app.css")

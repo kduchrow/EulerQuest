@@ -489,6 +489,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError("discoverable muss true oder false sein")
                 relay.set_discoverable(value)
                 return self._send(200, {"relay": relay.status()})
+            if path == "/api/v1/relay/config":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Nur Admins", 403)
+                url = body.get("url")
+                if not isinstance(url, str):
+                    raise ApiError("url muss ein String sein (leer = aus)")
+                return self._send(200, {"relay": relay.set_url(url)})
             if path == "/api/v1/bridge/tasks":
                 _bridge_key_ok(self)
                 user = _bridge_user()

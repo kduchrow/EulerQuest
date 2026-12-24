@@ -25,6 +25,7 @@ import asyncio
 import json
 import os
 import threading
+import urllib.parse
 import uuid
 
 from . import db
@@ -44,12 +45,33 @@ def _flag(name, default="0"):
     return os.environ.get(name, default).strip().lower() not in ("0", "false", "no", "off", "")
 
 
-def enabled():
-    return bool(os.environ.get("MATHQUEST_RELAY_URL", "").strip()) and _flag("MATHQUEST_RELAY_ENABLED", "1")
+def normalize_relay_url(url):
+    """Validate a relay WebSocket URL; empty string disables the relay connection."""
+    url = str(url if url is not None else "").strip().rstrip("/")
+    if not url:
+        return ""
+    if len(url) > 200:
+        raise ValueError("Relay-URL zu lang (max. 200 Zeichen)")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError("Relay-URL muss ws://host[:port] oder wss://host[:port] sein")
+    return url
 
 
 def relay_url():
+    """Effective relay URL: admin-configured meta wins over the env default."""
+    meta = db.get_meta("relay_url")
+    if meta is not None:
+        return meta.strip()
     return os.environ.get("MATHQUEST_RELAY_URL", "").strip()
+
+
+def url_source():
+    return "config" if db.get_meta("relay_url") is not None else "env"
+
+
+def enabled():
+    return bool(relay_url()) and _flag("MATHQUEST_RELAY_ENABLED", "1")
 
 
 def discoverable():
@@ -104,8 +126,19 @@ class _Client:
         self.connected = False
         self.registered = None
         self.last_error = None
+        self._stop = False
         self._pending = {}
         self._replies = asyncio.Queue()
+
+    def request_stop(self):
+        """Ask the run loop to close the socket and exit (used when switching relays)."""
+        self._stop = True
+        ws = self.ws
+        if ws is not None:
+            try:
+                asyncio.get_running_loop().create_task(ws.close())
+            except RuntimeError:
+                pass
 
     async def _send(self, msg):
         if self.ws is None:
@@ -116,7 +149,7 @@ class _Client:
         import websockets
 
         backoff = 0.5
-        while True:
+        while not self._stop:
             try:
                 async with websockets.connect(self.url, open_timeout=5, max_size=8 * 1024 * 1024) as ws:
                     self.ws = ws
@@ -153,6 +186,8 @@ class _Client:
                     if not fut.done():
                         fut.set_exception(ConnectionError("relay connection lost"))
                 self._pending.clear()
+            if self._stop:
+                break
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 10.0)
 
@@ -205,8 +240,22 @@ class _Client:
 
 
 # ------------------------------------------------------------------ lifecycle
+def _stop_client():
+    c = _state.get("client")
+    loop = _state.get("loop")
+    if c is not None and loop is not None:
+        try:
+            loop.call_soon_threadsafe(c.request_stop)
+        except Exception:
+            pass
+        t = _state.get("thread")
+        if t is not None:
+            t.join(timeout=3)
+    _state.update(thread=None, loop=None, client=None)
+
+
 def start():
-    """Start the background relay connection if configured. Idempotent."""
+    """Start (or keep) the background relay connection if configured. Idempotent."""
     if not enabled():
         return False
     with _state_lock:
@@ -234,12 +283,21 @@ def start():
         return True
 
 
+def set_url(url):
+    """Persist the main relay URL (admin UI) and reconnect to it; empty disables."""
+    clean = normalize_relay_url(url)
+    db.set_meta("relay_url", clean)
+    with _state_lock:
+        _stop_client()
+    if enabled():
+        start()
+    return status()
+
+
 def stop_for_tests():
     with _state_lock:
-        loop = _state.get("loop")
-        if loop is not None:
-            loop.call_soon_threadsafe(loop.stop)
-        _state.update(thread=None, loop=None, client=None, error=None)
+        _stop_client()
+        _state.update(error=None)
 
 
 # ------------------------------------------------------------------ outbound
@@ -282,11 +340,13 @@ def peer_request(peer_url, path, payload=None, timeout=5.0):
 
 
 # ------------------------------------------------------------------ control API (sync)
-def status():
+def status(include_info=True):
     c = _state.get("client")
     out = {
         "enabled": enabled(),
         "url": relay_url(),
+        "url_source": url_source(),
+        "env_url": os.environ.get("MATHQUEST_RELAY_URL", "").strip(),
         "server_id": db.get_meta("node_id"),
         "discoverable": discoverable(),
         "connected": bool(c and c.connected),
@@ -295,6 +355,17 @@ def status():
         out["relay_id"] = c.registered.get("relay_id")
         out["max_hops"] = c.registered.get("max_hops")
         out["relays"] = c.registered.get("relays", [])
+        if include_info:
+            try:
+                info = relay_info()
+                out["relay_id"] = info.get("relay_id", out.get("relay_id"))
+                out["relays"] = info.get("known_relays", out.get("relays", []))
+                out["cluster_size"] = info.get("cluster_size")
+                out["max_hops"] = info.get("max_hops", out.get("max_hops"))
+                out["relay_urls"] = info.get("relay_urls", {})
+                out["servers_here"] = info.get("servers_here", [])
+            except Exception as exc:  # noqa: BLE001 - status must not fail on a slow relay
+                out["info_error"] = str(exc)[:120]
     if _state.get("error"):
         out["error"] = _state["error"]
     return out

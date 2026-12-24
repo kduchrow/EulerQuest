@@ -118,6 +118,7 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/relay` | this node's relay connection status (enabled, url, server_id, discoverable, connected, relay_id, max_hops, relays) |
 | GET | `/api/v1/relay/directory?query=` | discoverable servers across the relay cluster (query matches name/caps/id); 503 when the relay is down |
 | POST | `/api/v1/relay/discoverable` | admin only: `{discoverable: bool}` — opt this server in/out of the public directory |
+| POST | `/api/v1/relay/config` | admin only: `{url: "ws://…"}` (empty = off) — persist and switch the main relay at runtime |
 | GET/POST | `/api/v1/prefs` | per-user UI preferences (`whiteboard`: `mode` auto/fullscreen/inline, `pen_width` 1–12, `grid`, `palm`, `landscape_hint`); POST accepts a partial patch, unknown keys → 400 |
 | POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
 | POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
@@ -211,7 +212,15 @@ reachability from identity:
   `relay://<server_id>` are transparently routed through the relay by ledger
   (`verify_with_peers`, `_publish_checkpoint`) and `engine._peer_get`; plain
   `http(s)://` friends keep working unchanged. Discovery: `GET /api/v1/relay/directory`,
-  status: `GET /api/v1/relay`.
+  status: `GET /api/v1/relay`. The main relay URL can be switched at runtime by an
+  admin (`POST /api/v1/relay/config`, stored in meta, wins over the env default);
+  relays advertise their own `ws://` URL and share cluster relay URLs in `relay_info`
+  so the UI can offer the other relays of the cluster for switching.
+- **UI (0.11.0, Konto tab → “🕸️ Relais & Mesh”):** shows connection state, main
+  relay URL (source env/config), server id, cluster relays + max hops, discoverability;
+  admins get the discoverable toggle, the main-relay field with “Wechseln”/“Aus”
+  buttons and one-click chips for the other cluster relays; everyone can search the
+  discoverable directory (name/id/caps) and add a server as friend (`relay://<id>`).
 - **Robustness rules:** strict register/set_discoverable schema (wrong types → error,
   no coercion), hop budget capped (`MATHQUEST_RELAY_HOP_CAP`, default 6) and
   **clamped on receipt** (a sender cannot enlarge its own budget), max WebSocket
