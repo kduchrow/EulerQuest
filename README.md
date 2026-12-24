@@ -1,5 +1,28 @@
 # MathQuest 🦉
 
+**Open-source, gamified math learning for every level — from primary school to PhD — decentralized, self-hosted and mutually verified.**
+
+Anyone can run their own instance. Friend groups connect their servers into a network,
+recompute each other's XP and share a leaderboard — no central platform, no mandatory
+account, and (with the relay cluster below) no need for a public IP.
+
+## Vision
+
+- **Every level:** daily units (warm-up, equations, challenge, mission, free practice)
+  with adaptive difficulty; planned expansion up to high-school/university and PhD level
+  (calculus, linear algebra, proofs, statistics).
+- **Open source & self-hostable:** one instance per family, study group or classroom;
+  Python stdlib + SQLite, no build step, no vendor.
+- **Decentralized & verified:** XP are stored as hash-chained receipts and recomputed
+  by peer servers ("confirmed" only at quorum); checkpoints notarise the history. No
+  one has to blindly trust a single server operator.
+- **No public IP required:** local servers (DS-Lite/CGNAT) connect to a **relay cluster**;
+  discovery, friendships and validation are routed through relays (`relay/`, issue #42).
+- **Gamified:** streak, XP, levels, trophies, missions, duels, blitz mode; turning the
+  points system into an **EXP/level system** is on the roadmap (#44).
+- **Later:** split into microservices (app / relay / validator / bot, #43) so the
+  decentralized pieces become independently deployable.
+
 A gamified math trainer in the spirit of Duolingo — but decentralized: everyone
 runs their own server, friends are added as peers, and the highscore is shared.
 Pure Python (stdlib only) + SQLite, no build step, no dependencies.
@@ -54,6 +77,11 @@ app/
   wolfram.py     optional Wolfram|Alpha enrichment
   server.py      HTTP server, JSON API, static UI
   static/index.html  web UI incl. mascot “Euler” (inline SVG)
+relay/           relay-cluster prototype (issue #42, not wired into the app yet)
+  relay.py       WebSocket relay: register/directory/discoverable, cluster gossip,
+                 hop-limited task routing (budget = max(1, ceil(log2 N)))
+  client.py      small relay client helper (tests / future app transport)
+  selftest.py    4-relay experiments: mesh, star, chain (discovery + hop TTL)
 ```
 
 Web and chat share `chat.handle_chat()` — same text, same flow.
@@ -139,6 +167,51 @@ MCP API key `mqk_…`).
   servers only), `local` (own server only). The web UI has tabs for all three;
   chat: `!highscore`, `!highscore freunde`, `!highscore lokal`.
 
+## Relay cluster & discovery (idea + prototype, issue #42)
+
+Today every peer needs a publicly reachable URL. The relay cluster decouples
+reachability from identity:
+
+- **Outbound instead of public:** a local server (DS-Lite/CGNAT) opens a **WebSocket**
+  to **exactly one** relay and registers an opaque `server_id` (name, capabilities such
+  as `validator`, discoverability flag). No port forwarding, no dynamic DNS, no public IP.
+- **Discovery is opt-in:** only servers with `discoverable: true` show up in the
+  directory (`{"type":"directory","query":"..."}` matches name/caps/id). Each admin
+  decides and can toggle visibility at runtime (`set_discoverable`). Friendships and
+  validation are addressed by alias instead of URL.
+- **Relays mediate:** tasks (e.g. receipt + evidence for validation) are propagated
+  through the cluster; every hop decrements the budget and the message is dropped at 0;
+  duplicate message ids are ignored (no loops). `task_result` replies travel back the
+  same way. Relays are only brokers — servers are meant to sign their envelopes
+  end-to-end (Ed25519) later so a relay cannot forge anything.
+- **Hop budget:** `budget = max(1, ceil(log2(N)))` with `N` = known relays in the
+  cluster: 1 relay → 1, 2–4 → 2, 5–8 → 3, 9–16 → 4. That fits a densely meshed cluster;
+  in a long chain the graph diameter exceeds the budget (prototype check: 4-relay
+  chain = 3 hops > budget 2 → task dropped as designed). Therefore: keep relays close
+  to a full mesh, keep a budget cap (e.g. 5) and floor configurable.
+- **Cluster sync:** relays discover each other via `relay_hello` (including their relay
+  list) and gossip directory snapshots (origin-tagged: each relay is authoritative for
+  its own servers; reconnect/disconnect produces a fresh snapshot). Gossip uses the
+  same hop budget as tasks.
+- **Prototype:** `relay/relay.py` + `relay/client.py` + `relay/selftest.py`
+  (needs `pip install websockets`; the app itself stays stdlib-only). Run:
+  `python3 relay/relay.py --id r1 --host 0.0.0.0 --port 8501 --peer ws://127.0.0.1:8502 ...`
+  Self-test: `python3 relay/selftest.py` (mesh4: discovery + 1-hop roundtrip; star4:
+  2-hop roundtrip; chain4: TTL drop).
+
+Open points (details in issue #42): identity/signatures, transport abstraction in
+`ledger.py`/`engine.py` (today `peers.url` is the key for attestations and
+`validator_weight`), relay auth/rate limits/quotas, public test relays, privacy
+(relays see metadata; private server ids are still needed for cluster routing),
+Docker/deployment.
+
+## Roadmap & open ideas
+
+- **#42** Relay cluster & discovery (main topic, prototype available)
+- **#43** Later: microservice split (app / relay / validator / bot)
+- **#44** Reconsider points → EXP/level system
+- **#45** Whiteboard expansion (eraser, pressure, export)
+
 ## Running
 
 ```bash
@@ -147,6 +220,7 @@ MATHQUEST_PORT=8489 python3 run.py # second node for testing
 python3 -m unittest discover -s tests
 python3 scripts/e2e_federation.py  # two nodes + friendship + highscore
 python3 scripts/e2e_consensus.py   # two nodes + receipt peer confirmation
+python3 relay/selftest.py           # relay prototype: 4 relays (mesh / star / chain)
 ```
 
 Docker:
