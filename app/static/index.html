@@ -197,6 +197,31 @@
         <div id="pwMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
       </div>
       <div class="card">
+        <div class="lesson-title">✏️ Notizbrett</div>
+        <p class="muted" style="font-size:13px">Gilt für deinen Account – auf jedem Gerät gleich.</p>
+        <div class="row" style="align-items:center">
+          <label class="muted" for="prefWbMode" style="font-size:13px;min-width:110px">Anzeige</label>
+          <select id="prefWbMode" onchange="savePrefs({whiteboard:{mode:this.value}})">
+            <option value="auto">Automatisch (Handy = Vollbild)</option>
+            <option value="fullscreen">Immer Vollbild</option>
+            <option value="inline">Immer in der Seite</option>
+          </select>
+        </div>
+        <div class="row" style="align-items:center;margin-top:8px">
+          <label class="muted" for="prefWbPen" style="font-size:13px;min-width:110px">Stiftdicke</label>
+          <select id="prefWbPen" onchange="savePrefs({whiteboard:{pen_width:parseInt(this.value,10)}})">
+            <option value="2">Dünn</option>
+            <option value="4">Normal</option>
+            <option value="6">Dick</option>
+            <option value="8">Extra dick</option>
+          </select>
+        </div>
+        <label class="pref-toggle"><input type="checkbox" id="prefWbGrid" onchange="savePrefs({whiteboard:{grid:this.checked}})"> Kariertes Papier</label>
+        <label class="pref-toggle"><input type="checkbox" id="prefWbPalm" onchange="savePrefs({whiteboard:{palm:this.checked}})"> Handballen-Schutz (kurz nach Stift-Nutzung wird Finger ignoriert)</label>
+        <label class="pref-toggle"><input type="checkbox" id="prefWbHint" onchange="savePrefs({whiteboard:{landscape_hint:this.checked}})"> Querformat-Hinweis im Vollbild</label>
+        <div id="prefMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      </div>
+      <div class="card">
         <div class="lesson-title">Freundeserver</div>
         <p class="muted" style="font-size:13px">Admins verwalten die Liste auf der <a href="/static/admin.html">Admin-Seite</a>.</p>
         <div id="friendMsg" class="muted" style="margin-top:8px"></div>
@@ -258,6 +283,7 @@ async function refreshAll() {
     $("loginCard").classList.add("hidden");
     $("app").classList.remove("hidden");
     render(me, daily);
+    loadPrefs();
     loadFriends();
     loadLeaderboard();
     loadKeys();
@@ -346,6 +372,7 @@ function renderFlow(me, daily) {
     html += stageLessonHtml(lessons.find((l) => l.kind === ACTIVE_KIND), lessons);
   }
   stage.innerHTML = html;
+  applyBoardPrefs();
   const activeLesson = ACTIVE_KIND === "practice" ? daily.practice : lessons.find((l) => l.kind === ACTIVE_KIND);
   if (activeLesson && BOARD_KINDS.includes(activeLesson.kind) && activeLesson.tasks.some((t) => !t.answered)) {
     setUpWhiteboard(activeLesson.id);
@@ -401,16 +428,10 @@ function stageLessonHtml(lesson, lessons) {
       </div>`;
     if (BOARD_KINDS.includes(lesson.kind)) {
       const hasBoard = !!localStorage.getItem(wbKey(lesson.id));
-      html += `<div class="row" style="margin-top:8px"><button class="ghost small" id="boardToggle" onclick="toggleBoard('${lesson.id}')">✏️ Notizbrett${hasBoard ? " (gespeichert)" : ""}</button></div>
+      html += `<div class="row" style="margin-top:8px"><button class="ghost small" id="boardToggle" data-lesson="${lesson.id}" onclick="toggleBoard('${lesson.id}')">✏️ Notizbrett${hasBoard ? " (gespeichert)" : ""}</button></div>
         <div id="boardWrap" class="board-wrap hidden">
-          <div class="wb-tools">
-            <button class="wb-swatch" style="background:#e8eefc" title="Weiß" onclick="wbColor('#e8eefc')"></button>
-            <button class="wb-swatch" style="background:#7cf0b4" title="Grün" onclick="wbColor('#7cf0b4')"></button>
-            <button class="wb-swatch" style="background:#ffc857" title="Gelb" onclick="wbColor('#ffc857')"></button>
-            <button class="ghost small" onclick="wbClear()">Leeren</button>
-            <span class="muted" style="font-size:12px">Mit Finger/Stift schreiben – wird lokal gespeichert.</span>
-          </div>
-          <canvas id="wbCanvas" class="whiteboard" width="1000" height="400"></canvas>
+          <div class="wb-tools">${wbToolsHtml(false)}</div>
+          <div class="wb-stage inline" id="wbStageInline"><canvas id="wbCanvas" class="whiteboard" width="1000" height="400"></canvas></div>
         </div>`;
     }
   } else if (lesson.status === "done") {
@@ -431,65 +452,344 @@ async function openExtra() {
   await practiceNew();
 }
 
+// ---------------------------------------------------------------- prefs (Notizbrett)
+const PREF_DEFAULTS = { whiteboard: { mode: "auto", pen_width: 4, grid: true, palm: true, landscape_hint: true } };
+let PREF_MSG = "";
+
+function clonePrefs() { return JSON.parse(JSON.stringify(PREF_DEFAULTS)); }
+function mergePrefs(src) {
+  const out = clonePrefs();
+  if (src && typeof src === "object") {
+    Object.keys(out).forEach((sec) => {
+      if (src[sec] && typeof src[sec] === "object") {
+        Object.keys(out[sec]).forEach((k) => { if (k in src[sec]) out[sec][k] = src[sec][k]; });
+      }
+    });
+  }
+  return out;
+}
+function loadCachedPrefs() {
+  try { return mergePrefs(JSON.parse(localStorage.getItem("mq_prefs") || "{}")); } catch (e) { return clonePrefs(); }
+}
+function saveCachedPrefs() { try { localStorage.setItem("mq_prefs", JSON.stringify(PREFS)); } catch (e) {} }
+let PREFS = loadCachedPrefs();
+
+async function loadPrefs() {
+  try {
+    const data = await api("/prefs");
+    if (data && data.prefs) {
+      PREFS = mergePrefs(data.prefs);
+      saveCachedPrefs();
+      renderPrefsCard();
+      applyBoardPrefs();
+    }
+  } catch (e) { /* offline: cached prefs stay */ }
+}
+
+async function savePrefs(patch) {
+  PREFS = mergePrefs({ whiteboard: Object.assign({}, PREFS.whiteboard, (patch.whiteboard || {})) });
+  saveCachedPrefs();
+  renderPrefsCard();
+  applyBoardPrefs();
+  try {
+    const data = await api("/prefs", { method: "POST", body: JSON.stringify(patch) });
+    if (data && data.prefs) { PREFS = mergePrefs(data.prefs); saveCachedPrefs(); renderPrefsCard(); applyBoardPrefs(); }
+    PREF_MSG = "✓ Gespeichert";
+  } catch (e) {
+    PREF_MSG = "Nicht auf dem Server gespeichert: " + e.message;
+  }
+  const msg = $("prefMsg");
+  if (msg) msg.textContent = PREF_MSG;
+}
+
+function renderPrefsCard() {
+  const wb = PREFS.whiteboard || {};
+  if ($("prefWbMode")) $("prefWbMode").value = wb.mode;
+  if ($("prefWbPen")) $("prefWbPen").value = String(wb.pen_width);
+  if ($("prefWbGrid")) $("prefWbGrid").checked = !!wb.grid;
+  if ($("prefWbPalm")) $("prefWbPalm").checked = !!wb.palm;
+  if ($("prefWbHint")) $("prefWbHint").checked = !!wb.landscape_hint;
+  const msg = $("prefMsg");
+  if (msg) msg.textContent = PREF_MSG;
+}
+
+function wbMode() {
+  const m = (PREFS.whiteboard || {}).mode || "auto";
+  if (m === "fullscreen" || m === "inline") return m;
+  const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  return (coarse || window.innerWidth < 820) ? "fullscreen" : "inline";
+}
+
+function applyBoardPrefs() {
+  const grid = !!(PREFS.whiteboard || {}).grid;
+  document.querySelectorAll(".wb-stage").forEach((s) => s.classList.toggle("grid", grid));
+}
+
 // ---------------------------------------------------------------- whiteboard
-let WB = { key: null, canvas: null, ctx: null, strokes: [], cur: null, color: "#e8eefc", drawing: false };
+let WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+let WB_OVERLAY = null;
 
 function wbKey(lessonId) { return "mq_wb_" + lessonId; }
 
+function wbToolsHtml(withOverlayTools) {
+  let html = `<button class="wb-swatch" data-color="#e8eefc" style="background:#e8eefc" title="Weiß" onclick="wbColor('#e8eefc')"></button>
+    <button class="wb-swatch" data-color="#7cf0b4" style="background:#7cf0b4" title="Grün" onclick="wbColor('#7cf0b4')"></button>
+    <button class="wb-swatch" data-color="#ffc857" style="background:#ffc857" title="Gelb" onclick="wbColor('#ffc857')"></button>
+    <button class="ghost small" onclick="wbUndo()">↶ Undo</button>
+    <button class="ghost small" onclick="wbClear()">Leeren</button>`;
+  if (withOverlayTools) {
+    html += `<button class="ghost small hidden" id="wbRotate" onclick="wbRotate()" title="Querformat (installierte App)">↻ Quer</button>
+      <span class="muted hidden" id="wbLandHint" style="font-size:12px">📱 Quer halten = mehr Platz</span>`;
+  }
+  html += `<span class="muted" style="font-size:12px">Mit Finger/Stift schreiben – wird lokal gespeichert.</span>`;
+  return html;
+}
+
 function wbLoad(key) {
-  try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "[]");
+    if (!Array.isArray(v)) return [];
+    let migrated = false;
+    const out = [];
+    v.forEach((s) => {
+      if (!s || !Array.isArray(s.p)) return;
+      let pts = s.p.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
+      // legacy format stored pixel coords in the fixed 1000x400 canvas space
+      if (pts.some((p) => Math.abs(p[0]) > 1.5 || Math.abs(p[1]) > 1.5)) {
+        pts = pts.map((p) => [p[0] / 1000, p[1] / 400]);
+        migrated = true;
+      }
+      out.push({ c: s.c || "#e8eefc", w: Number(s.w) || 3, p: pts });
+    });
+    if (migrated) { try { localStorage.setItem(key, JSON.stringify(out)); } catch (e) {} }
+    return out;
+  } catch (e) { return []; }
 }
 
-function toggleBoard(lessonId) {
-  const wrap = $("boardWrap");
-  if (!wrap) return;
-  wrap.classList.toggle("hidden");
-  if (!wrap.classList.contains("hidden")) setUpWhiteboard(lessonId);
+function wbPersist() {
+  if (!WB.key) return;
+  try {
+    if (WB.strokes.length) localStorage.setItem(WB.key, JSON.stringify(WB.strokes));
+    else localStorage.removeItem(WB.key);
+  } catch (e) {}
 }
 
-function setUpWhiteboard(lessonId) {
-  const canvas = $("wbCanvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  WB = { key: wbKey(lessonId), canvas, ctx, strokes: wbLoad(wbKey(lessonId)), cur: null, color: WB.color || "#e8eefc", drawing: false };
-  const pt = (e) => {
-    const r = canvas.getBoundingClientRect();
-    return [(e.clientX - r.left) * (canvas.width / Math.max(1, r.width)), (e.clientY - r.top) * (canvas.height / Math.max(1, r.height))];
-  };
-  canvas.onpointerdown = (e) => { e.preventDefault(); if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId); WB.drawing = true; WB.cur = [pt(e)]; wbRedraw(); };
-  canvas.onpointermove = (e) => { if (!WB.drawing) return; e.preventDefault(); WB.cur.push(pt(e)); wbRedraw(); };
-  const end = () => {
-    if (!WB.drawing) return;
-    WB.drawing = false;
-    if (WB.cur && WB.cur.length > 1) WB.strokes.push({ c: WB.color, p: WB.cur });
-    WB.cur = null;
-    try { localStorage.setItem(WB.key, JSON.stringify(WB.strokes)); } catch (e) {}
-    wbRedraw();
-  };
-  canvas.onpointerup = end; canvas.onpointercancel = end; canvas.onpointerleave = end;
-  wbRedraw();
+function sizeBoard() {
+  const canvas = WB.canvas;
+  if (!canvas || !canvas.parentElement) return;
+  const r = canvas.parentElement.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const w = Math.max(120, Math.round(r.width * dpr));
+  const h = Math.max(120, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  WB.cssW = r.width;
 }
 
 function wbRedraw() {
   const ctx = WB.ctx, canvas = WB.canvas;
   if (!ctx || !canvas) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const draw = (pts, color) => {
+  const scale = canvas.width / Math.max(1, WB.cssW);
+  const draw = (pts, color, wCss) => {
     if (!pts || pts.length < 2) return;
-    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
-    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.strokeStyle = color || "#e8eefc";
+    ctx.lineWidth = Math.max(1, (Number(wCss) || 4) * scale);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] * canvas.width, pts[0][1] * canvas.height);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * canvas.width, pts[i][1] * canvas.height);
     ctx.stroke();
   };
-  (WB.strokes || []).forEach((s) => draw(s.p, s.c || "#e8eefc"));
-  if (WB.cur) draw(WB.cur, WB.color);
+  (WB.strokes || []).forEach((s) => draw(s.p, s.c, s.w));
+  if (WB.cur) draw(WB.cur, WB.color, (PREFS.whiteboard || {}).pen_width);
 }
 
-function wbColor(c) { WB.color = c; }
-function wbClear() {
-  WB.strokes = []; WB.cur = null;
-  if (WB.key) { try { localStorage.removeItem(WB.key); } catch (e) {} }
+function attachBoard(canvas, lessonId) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  if (WB.ro) { try { WB.ro.disconnect(); } catch (e) {} }
+  WB = { key: wbKey(lessonId), lessonId, canvas, ctx, strokes: wbLoad(wbKey(lessonId)), cur: null,
+         color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+  const palm = (PREFS.whiteboard || {}).palm !== false;
+  const pt = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) / Math.max(1, r.width), (e.clientY - r.top) / Math.max(1, r.height)];
+  };
+  const palmBlocked = (e) => {
+    if (e.pointerType === "pen") WB.penAt = performance.now();
+    return palm && e.pointerType === "touch" && performance.now() - WB.penAt < 1500;
+  };
+  canvas.onpointerdown = (e) => {
+    if (palmBlocked(e)) return;
+    e.preventDefault();
+    if (canvas.setPointerCapture) { try { canvas.setPointerCapture(e.pointerId); } catch (err) {} }
+    WB.drawing = true; WB.cur = [pt(e)]; wbRedraw();
+  };
+  canvas.onpointermove = (e) => {
+    if (!WB.drawing) return;
+    if (palm && e.pointerType === "touch" && performance.now() - WB.penAt < 1500) return;
+    e.preventDefault(); WB.cur.push(pt(e)); wbRedraw();
+  };
+  const end = () => {
+    if (!WB.drawing) return;
+    WB.drawing = false;
+    if (WB.cur && WB.cur.length > 1) {
+      WB.strokes.push({ c: WB.color, w: Number((PREFS.whiteboard || {}).pen_width) || 4, p: WB.cur });
+      if (WB.strokes.length > 400) WB.strokes.splice(0, WB.strokes.length - 400);
+    }
+    WB.cur = null; wbPersist(); wbRedraw(); updateBoardToggle();
+  };
+  canvas.onpointerup = end; canvas.onpointercancel = end; canvas.onpointerleave = end;
+  if (window.ResizeObserver) {
+    WB.ro = new ResizeObserver(() => { sizeBoard(); wbRedraw(); });
+    WB.ro.observe(canvas.parentElement);
+  }
+  wbColor(WB.color);
+  sizeBoard();
   wbRedraw();
+}
+
+function setUpWhiteboard(lessonId) {
+  const canvas = $("wbCanvas");
+  if (!canvas) return;
+  if (WB.canvas === canvas && WB.key === wbKey(lessonId)) { sizeBoard(); wbRedraw(); return; }
+  attachBoard(canvas, lessonId);
+}
+
+function updateBoardToggle() {
+  const btn = $("boardToggle");
+  if (!btn) return;
+  const lid = btn.dataset.lesson || "";
+  const has = !!localStorage.getItem(wbKey(lid));
+  btn.textContent = "✏️ Notizbrett" + (has ? " (gespeichert)" : "");
+}
+
+function toggleBoard(lessonId) {
+  if (wbMode() === "fullscreen") { openBoardOverlay(lessonId); return; }
+  const wrap = $("boardWrap");
+  if (!wrap) { openBoardOverlay(lessonId); return; }
+  wrap.classList.toggle("hidden");
+  applyBoardPrefs();
+  if (!wrap.classList.contains("hidden")) {
+    setUpWhiteboard(lessonId);
+    sizeBoard();
+    wbRedraw();
+  }
+}
+
+function openBoardOverlay(lessonId) {
+  closeBoardOverlay();
+  const lesson = findLesson(lessonId);
+  const open = lesson && (lesson.tasks || []).find((t) => !t.answered);
+  const ov = document.createElement("div");
+  ov.id = "wbOverlay";
+  ov.className = "wb-overlay";
+  ov.setAttribute("role", "dialog");
+  ov.setAttribute("aria-label", "Notizbrett");
+  ov.innerHTML = `<div class="wb-head">
+      <div class="wb-prompt">${escapeHtml(open ? open.prompt : "")}</div>
+      <button class="ghost small" onclick="closeBoardOverlay()">Fertig</button>
+    </div>
+    <div class="wb-tools">${wbToolsHtml(true)}</div>
+    <div class="wb-stage" id="wbStageFs"><canvas id="wbCanvasFs"></canvas></div>
+    <div class="wb-foot">
+      <input id="wbAnswer" type="text" placeholder="Deine Antwort" autocomplete="off" onkeydown="if(event.key==='Enter')wbSubmit()">
+      <button onclick="wbSubmit()">Abgeben</button>
+    </div>`;
+  document.body.appendChild(ov);
+  document.body.classList.add("wb-open");
+  WB_OVERLAY = { el: ov, lessonId };
+  applyBoardPrefs();
+  attachBoard($("wbCanvasFs"), lessonId);
+  updateOrientationHint(ov);
+  window.addEventListener("resize", onBoardResize);
+  window.addEventListener("orientationchange", onBoardResize);
+}
+
+function closeBoardOverlay() {
+  window.removeEventListener("resize", onBoardResize);
+  window.removeEventListener("orientationchange", onBoardResize);
+  if (WB_OVERLAY && WB_OVERLAY.el && WB_OVERLAY.el.parentNode) WB_OVERLAY.el.parentNode.removeChild(WB_OVERLAY.el);
+  WB_OVERLAY = null;
+  document.body.classList.remove("wb-open");
+  if (WB.ro) { try { WB.ro.disconnect(); } catch (e) {} }
+  WB.drawing = false;
+  WB = { key: null, lessonId: null, canvas: null, ctx: null, strokes: [], cur: null, color: WB.color || "#e8eefc", drawing: false, cssW: 1, penAt: 0, ro: null };
+  const active = getActiveLesson();
+  const inlineCanvas = $("wbCanvas");
+  if (active && inlineCanvas && BOARD_KINDS.includes(active.kind)) attachBoard(inlineCanvas, active.id);
+  updateBoardToggle();
+}
+
+function findLesson(lessonId) {
+  if (!STATE || !STATE.daily) return null;
+  const all = (STATE.daily.lessons || []).concat(STATE.daily.practice ? [STATE.daily.practice] : []);
+  return all.find((l) => l.id === lessonId) || null;
+}
+
+function getActiveLesson() {
+  if (!STATE || !STATE.daily) return null;
+  if (ACTIVE_KIND === "practice") return STATE.daily.practice || null;
+  const lessons = STATE.daily.lessons || [];
+  return lessons.find((l) => l.kind === ACTIVE_KIND) || null;
+}
+
+function onBoardResize() {
+  if (!WB_OVERLAY) return;
+  sizeBoard();
+  wbRedraw();
+  updateOrientationHint(WB_OVERLAY.el);
+}
+
+function updateOrientationHint(ov) {
+  const portrait = window.innerHeight > window.innerWidth * 1.05;
+  const show = portrait && (PREFS.whiteboard || {}).landscape_hint !== false;
+  if (!ov) return;
+  const rot = ov.querySelector("#wbRotate"), hint = ov.querySelector("#wbLandHint");
+  if (rot) rot.classList.toggle("hidden", !show);
+  if (hint) hint.classList.toggle("hidden", !show);
+}
+
+function wbRotate() {
+  try {
+    if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
+  } catch (e) {}
+}
+
+async function wbSubmit() {
+  if (!WB_OVERLAY) return;
+  const inp = $("wbAnswer");
+  const val = inp ? inp.value.trim() : "";
+  if (!val) { if (inp) inp.focus(); return; }
+  const lessonId = WB_OVERLAY.lessonId;
+  const target = $("ans-" + lessonId);
+  if (target) target.value = val;
+  closeBoardOverlay();
+  await submit(lessonId);
+}
+
+function wbColor(c) {
+  WB.color = c;
+  document.querySelectorAll(".wb-swatch").forEach((b) => b.classList.toggle("active", b.dataset.color === c));
+}
+
+function wbUndo() {
+  if (!WB.strokes || !WB.strokes.length) return;
+  WB.strokes.pop();
+  wbPersist();
+  wbRedraw();
+  updateBoardToggle();
+}
+
+function wbClear() {
+  if (!WB.key) return;
+  if (!window.confirm("Notizbrett leeren?")) return;
+  WB.strokes = []; WB.cur = null;
+  wbPersist();
+  wbRedraw();
+  updateBoardToggle();
 }
 
 function showTab(name) {
@@ -501,7 +801,7 @@ function showTab(name) {
   });
   if (name === "fortschritt") { loadLeaderboard(); loadValidators(); loadLedger(); loadExtras(); }
   if (name === "lernen") loadExtras();
-  if (name === "konto") { loadKeys(); loadFriends(); }
+  if (name === "konto") { loadKeys(); loadFriends(); renderPrefsCard(); }
 }
 function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

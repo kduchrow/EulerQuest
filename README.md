@@ -87,6 +87,7 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/node` | node identity, features |
 | GET | `/api/v1/health` | health check |
 | GET/POST | `/api/v1/keys` | list MCP API keys (masked) / create one (key shown only in this response) |
+| GET/POST | `/api/v1/prefs` | per-user UI preferences (`whiteboard`: `mode` auto/fullscreen/inline, `pen_width` 1–12, `grid`, `palm`, `landscape_hint`); POST accepts a partial patch, unknown keys → 400 |
 | POST | `/api/v1/keys/{id}/revoke` · `/rotate` | revoke / rotate a key |
 | POST | `/mcp` · `/api/v1/mcp` | MCP endpoint (JSON-RPC 2.0), auth via `mqk_` key |
 | POST | `/api/v1/verify/receipt` | public: recompute a receipt + evidence (peer verification) |
@@ -498,6 +499,31 @@ localStorage), **Fortschritt** (heatmap, topic map, trophies, leaderboard, credi
 (mistakes, blitz, formula cards, duel) and **Konto** (API keys, password, friends list). Admin tools
 (users, verification queue, friends admin, backups, federation toggle, audit log) live on their own page
 `/static/admin.html`, linked only for admin accounts. Shared styles moved to `/static/app.css`.
+
+### Whiteboard fullscreen + per-user preferences (0.10.0)
+
+The whiteboard (equation, challenge, mission, practice) is configurable **per account** (`user_prefs`
+table, `GET/POST /api/v1/prefs`, whitelisted + type-checked server-side, cached in `localStorage`
+as `mq_prefs` so the first paint and offline use match the account):
+
+- **Anzeige / mode**: `auto` (pointer: coarse or viewport < 820 px → fullscreen, else inline),
+  `fullscreen`, `inline`
+- **Stiftdicke / pen_width** (1–12 CSS px, UI offers 2/4/6/8), **grid** (graph paper background),
+  **palm** (touch input is ignored for 1.5 s after stylus input — requires `pointerType: pen`),
+  **landscape_hint** (portrait hint + a `screen.orientation.lock("landscape")` button that only works in the installed PWA)
+
+In fullscreen mode the board opens as a `position: fixed; inset: 0` overlay covering the app, with the
+open prompt in the header, the toolbar, a container-sized canvas and an answer bar at the bottom
+(`Abgeben` copies the value into the task input and calls the normal `submit()`). The canvas backing
+store follows `container × min(devicePixelRatio, 3)` and is resized via `ResizeObserver`/`resize`;
+strokes are stored **normalized (0–1)** together with the CSS pen width, so old stroke data (pixel
+coords in the former 1000×400 space) is detected on load (`abs > 1.5`) and migrated once.
+Undo removes the last stroke, Clear asks for confirmation. Settings live in the Konto tab
+(“✏️ Notizbrett”); the service worker cache name was bumped (`mathquest-shell-v5`).
+
+Known limit: `screen.orientation.lock("landscape")` is only honoured in the installed PWA/fullscreen
+context; in a normal mobile browser the hint simply tells the user to rotate. There is no eraser
+(undo + clear only).
 
 ## Known PoC limits
 

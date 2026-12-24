@@ -61,6 +61,20 @@ class UiLayoutTests(unittest.TestCase):
         self.assertIn('id="wbCanvas"', html)
         self.assertIn("touch-action", self._fetch("/static/app.css")[1])
 
+    def test_whiteboard_fullscreen_overlay_and_per_user_prefs_ui(self):
+        _, html = self._fetch("/")
+        for marker in ('id="prefWbMode"', 'id="prefWbPen"', 'id="prefWbGrid"', 'id="prefWbPalm"',
+                       'id="prefWbHint"', '/prefs', "function savePrefs(", "function loadPrefs(",
+                       "function openBoardOverlay(", 'ov.id = "wbOverlay"', 'id="wbCanvasFs"',
+                       "id=\"wbAnswer\"", "function wbMode(", "mq_wb_", "/ 1000"):
+            self.assertIn(marker, html, marker)
+        _, css = self._fetch("/static/app.css")
+        for marker in (".wb-overlay", ".wb-stage", ".wb-stage.inline", ".wb-stage.grid", "env(safe-area-inset-top)",
+                       "body.wb-open { overflow: hidden"):
+            self.assertIn(marker, css, marker)
+        _, sw = self._fetch("/sw.js")
+        self.assertIn("mathquest-shell-v5", sw)
+
     def test_css_is_served(self):
         status, css = self._fetch("/static/app.css")
         self.assertEqual(status, 200)

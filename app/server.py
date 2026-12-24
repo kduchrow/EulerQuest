@@ -11,10 +11,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (admin, auth, blitz, chat, db, duels, engine, formulas, ledger, matrix_bot, mcp,
-               mistakes, ops, topics, trophies, wolfram, xp)
+               mistakes, ops, prefs, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.9.0"
+SERVER_VERSION = "0.10.0"
 
 
 class _RateLimiter:
@@ -287,6 +287,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/keys":
                 user = _user_from_request(self)
                 return self._send(200, {"keys": auth.list_api_keys(user["id"])})
+            if path == "/api/v1/prefs":
+                user = _user_from_request(self)
+                return self._send(200, {"prefs": prefs.get(user["id"])})
             if path == "/api/v1/ledger":
                 user = _user_from_request(self)
                 return self._send(200, {
@@ -388,6 +391,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/v1/blitz/answer": ("blitz-answer", 300),
                 "/api/v1/chat": ("chat", 240),
                 "/api/v1/answer": ("answer", 600),
+                "/api/v1/prefs": ("prefs", 240),
                 "/mcp": ("mcp", 600),
                 "/api/v1/mcp": ("mcp", 600),
             }
@@ -462,6 +466,9 @@ class Handler(BaseHTTPRequestHandler):
                     user["id"], _id(body.get("lesson_id"), "lesson_id"), _text(body.get("feedback"), 16)
                 )
                 return self._send(200, res)
+            if path == "/api/v1/prefs":
+                user = _user_from_request(self)
+                return self._send(200, {"prefs": prefs.update(user["id"], body)})
             if path == "/api/v1/bridge/tasks":
                 _bridge_key_ok(self)
                 user = _bridge_user()
