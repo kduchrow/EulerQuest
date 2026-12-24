@@ -205,7 +205,9 @@ reachability from identity:
   Self-test: `python3 relay/selftest.py` (mesh4: discovery + 1-hop roundtrip; star4:
   2-hop roundtrip; chain4: TTL drop; validation: strict register schema, hop cap,
   1.3 MB payload).
-- **App integration (0.11.0):** set `MATHQUEST_RELAY_URL=ws://relay:8501`
+- **App integration (0.11.0):** the Docker image installs the optional `websockets`
+  client (without it `app/relay.py` reports “websockets not installed” and stays off).
+  Set `MATHQUEST_RELAY_URL=ws://relay:8501`
   (`MATHQUEST_RELAY_ENABLED=0` disables; `MATHQUEST_RELAY_DISCOVERABLE=1` initial
   visibility, later toggled per admin via the API/meta) and the server keeps one
   background WebSocket to its relay (`app/relay.py`, thread + asyncio, reconnect with

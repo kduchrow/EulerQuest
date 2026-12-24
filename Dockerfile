@@ -14,6 +14,8 @@ LABEL org.opencontainers.image.source="https://github.com/kduchrow/MathQuest" \
       org.opencontainers.image.licenses="MIT"
 
 WORKDIR /app
+# Optional relay transport (app/relay.py imports websockets lazily; stdlib-only otherwise)
+RUN pip install --no-cache-dir "websockets>=13,<16"
 COPY app ./app
 COPY run.py entrypoint.py ./
 
