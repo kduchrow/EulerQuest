@@ -697,6 +697,37 @@ The Duolingo-style streak flame is complemented by an own visual concept: the **
   are re-rendered from archived run metadata; deep runs (>200 seeds) keep growing the count but
   geometric detail is capped (tiers ≤28, satellites 2k).
 
+## Geometrium uniqueness: 64-bit forms, per-user claim registry, more palettes & traits (0.14.0)
+
+The 0.12 renderer derived a form from a 32-bit FNV-1a hash → only 2^32 parameter sets, no
+uniqueness check. Two users could draw the same look. 0.14.0 makes forms genuinely personal:
+
+- **Algo v2 (64-bit):** `algo_version = 2` on new runs uses FNV-1a 64 + splitmix64 (BigInt in the
+  browser, plain ints in `app/growth_forms.py`) → a 2^64 parameter space. Existing runs keep
+  `algo_version = 1` and stay pixel-identical (the v1 code path, 10-palette slice and 32-bit PRNG
+  are untouched), the client picks the renderer by `run.algo_version`.
+- **Claim registry (`growth_form_claims`):** the server derives the same parameters as the
+  browser (`app/growth_forms.py`: `params()`, `fingerprint()`, `coarse()` — cross-checked against
+  the real client function under node in `tests/test_growth_forms.py`) and claims
+  `fingerprint = sha256(algo|family|palette|k|facet|core|delta|branchK|branchW|ringRot|twist)`
+  (UNIQUE globally) plus `(user_id, coarse)` (UNIQUE per user, coarse = family/palette/k/facet/core).
+  `_claim_seed()` retries with a fresh 128-bit `run_seed` (64 attempts) until both are free, so
+  **no two runs ever share a parameter set and a user never repeats a coarse look class in a
+  later streak run** (8,088 coarse classes per user before the constraint relaxes). Legacy runs are claimed
+  once by `ensure_claims()`; a colliding legacy run gets a new seed (cosmetic only).
+- **Palettes:** 24 curated 3-step gradients (10 old + 14 new: Koralle, Mint, Bernstein, Rosegold,
+  Nachtviolett, Lagune, Sandsturm, Beere, Zitrus, Asche, Magma, Polarlicht, Kupfer, Bonbon).
+  Glow, facets and sparkles reuse the same three stops.
+- **More traits (v2 only):** k ∈ {3,4,5,6,7,8,10,12} (was 4/5/6/8), facet styles `blade` and `fan`
+  (7 total), core styles `gem` and `halo` (6 total), and a continuous `twist` spiral drift
+  (±0.6 rad from core to rim) that swirls the branch tiers off the straight axes.
+- **Euler carries your Geometrium:** the header owl's belly (clip `#eubelly`) renders the current
+  run's form (`renderEulerBelly()`, nested svg with `bare: true`), falling back to the parabola
+  sketch when the user has no seeds yet.
+- Tests: `tests/test_growth_forms.py` (14: node-vs-python param parity both algos, v1 stability,
+  fingerprint uniqueness over 3k seeds, claim retry on fingerprint/coarse collisions, legacy
+  backfill collision re-seed, UI markers); full suite 187 tests.
+
 ## Known PoC limits
 
 - No email / password-reset-by-mail (admins can set a new password in the admin card)

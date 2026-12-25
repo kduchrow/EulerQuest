@@ -20,7 +20,7 @@ import hashlib
 import os
 import secrets
 
-from . import db
+from . import db, growth_forms
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS growth_runs (
@@ -49,10 +49,21 @@ CREATE TABLE IF NOT EXISTS growth_seeds (
     UNIQUE(user_id, kind, ref_id)
 );
 CREATE INDEX IF NOT EXISTS idx_growth_seeds_run ON growth_seeds(run_id, seq);
+CREATE TABLE IF NOT EXISTS growth_form_claims (
+    fingerprint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    run_id INTEGER,
+    coarse TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_growth_claims_user_coarse ON growth_form_claims(user_id, coarse);
+CREATE INDEX IF NOT EXISTS idx_growth_claims_run ON growth_form_claims(run_id);
 """
 
-ALGO_VERSION = 1
+ALGO_VERSION = growth_forms.ALGO_V2
 KINDS = ("day", "receipt", "freeze")
+CLAIM_ATTEMPTS = 64
+_CLAIMS_MIGRATED_KEY = "growth_claims_migrated"
 
 
 def ensure_schema():
@@ -87,14 +98,61 @@ def active_run(user_id):
     )
 
 
+def _claim_seed(user_id, algo):
+    """Mint a run seed whose parameter set and per-user look class are still free."""
+    for _ in range(CLAIM_ATTEMPTS):
+        seed = secrets.token_hex(16)  # 128 bit seed -> 64-bit FNV-1a parameter space
+        fp = growth_forms.fingerprint(seed, algo)
+        coarse = growth_forms.coarse(seed, algo)
+        try:
+            db.execute(
+                "INSERT INTO growth_form_claims(fingerprint, user_id, run_id, coarse, created_at) "
+                "VALUES(?,?,NULL,?,?)",
+                (fp, user_id, coarse, db.now()),
+            )
+            return seed, fp
+        except Exception:  # noqa: BLE001 - duplicate fingerprint or per-user coarse class
+            continue
+    raise RuntimeError("could not mint a unique Geometrium form")
+
+
+def ensure_claims():
+    """Backfill the uniqueness claims for runs created before the claim table existed."""
+    if db.get_meta(_CLAIMS_MIGRATED_KEY):
+        return
+    for run in db.query("SELECT * FROM growth_runs ORDER BY id ASC"):
+        if db.one("SELECT fingerprint FROM growth_form_claims WHERE run_id=?", (run["id"],)):
+            continue
+        algo = int(run.get("algo_version") or 1)
+        seed = run["run_seed"]
+        for _ in range(CLAIM_ATTEMPTS):
+            fp = growth_forms.fingerprint(seed, algo)
+            coarse = growth_forms.coarse(seed, algo)
+            try:
+                db.execute(
+                    "INSERT INTO growth_form_claims(fingerprint, user_id, run_id, coarse, created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (fp, run["user_id"], run["id"], coarse, db.now()),
+                )
+                break
+            except Exception:  # noqa: BLE001 - claim taken: re-mint this run's look
+                seed = secrets.token_hex(16)
+                db.execute("UPDATE growth_runs SET run_seed=? WHERE id=?", (seed, run["id"]))
+    db.set_meta(_CLAIMS_MIGRATED_KEY, "1")
+
+
 def _new_run(user_id, day):
+    ensure_claims()
     now = db.now()
+    seed, fp = _claim_seed(user_id, ALGO_VERSION)
     cur = db.execute(
         "INSERT INTO growth_runs(user_id, run_seed, started_day, status, algo_version, created_at, updated_at) "
         "VALUES(?,?,?,'active',?,?,?)",
-        (user_id, secrets.token_hex(8), str(day)[:10], ALGO_VERSION, now, now),
+        (user_id, seed, str(day)[:10], ALGO_VERSION, now, now),
     )
-    return db.one("SELECT * FROM growth_runs WHERE id=?", (cur.lastrowid,))
+    run = db.one("SELECT * FROM growth_runs WHERE id=?", (cur.lastrowid,))
+    db.execute("UPDATE growth_form_claims SET run_id=? WHERE fingerprint=?", (run["id"], fp))
+    return run
 
 
 def add_seed(user_id, kind, ref_id, day=None):
@@ -235,6 +293,7 @@ def _backfill(user_id):
 
 def state(user_id, mark=False):
     """Return current run + gallery + how many seeds arrived since the user last looked."""
+    ensure_claims()
     _backfill(user_id)
     run = active_run(user_id)
     seeds = _seeds_for_run(run["id"]) if run else []
