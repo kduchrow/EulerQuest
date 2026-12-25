@@ -1,0 +1,51 @@
+# Weblate environment for EulerQuest — copy to "environment" and edit the secrets.
+# Full reference: https://docs.weblate.org/en/latest/admin/install/docker.html#generic-settings
+
+# ---- Weblate ----------------------------------------------------------------
+WEBLATE_DEBUG=0
+WEBLATE_LOGLEVEL=INFO
+WEBLATE_SITE_TITLE=EulerQuest Translations
+WEBLATE_SITE_DOMAIN=translate.eulerquest.de
+WEBLATE_ADMIN_NAME=EulerQuest Admin
+WEBLATE_ADMIN_EMAIL=info@eulerquest.de
+# REQUIRED: set a strong password (only used on the first start to create the admin)
+WEBLATE_ADMIN_PASSWORD=change-me-admin-password
+WEBLATE_SERVER_EMAIL=weblate@eulerquest.de
+WEBLATE_DEFAULT_FROM_EMAIL=weblate@eulerquest.de
+WEBLATE_ALLOWED_HOSTS=translate.eulerquest.de,172.16.10.10,localhost
+WEBLATE_REGISTRATION_OPEN=1
+WEBLATE_TIME_ZONE=Europe/Berlin
+
+# HTTPS is terminated by Nginx Proxy Manager in front of this container
+WEBLATE_ENABLE_HTTPS=1
+WEBLATE_IP_PROXY_HEADER=HTTP_X_FORWARDED_FOR
+# The proxy reaches the container through the published Unraid port / docker bridge.
+WEBLATE_TRUSTED_PROXY_ADDRESSES=0.0.0.0/0
+
+# ---- PostgreSQL -------------------------------------------------------------
+POSTGRES_PASSWORD=change-me-db-password
+POSTGRES_USER=weblate
+POSTGRES_DB=weblate
+POSTGRES_HOST=database
+POSTGRES_PORT=5432
+POSTGRES_DATABASE=weblate
+
+# ---- Cache ------------------------------------------------------------------
+REDIS_HOST=cache
+REDIS_PORT=6379
+
+# ---- Mail (optional for first start; needed for password reset / notifications)
+# The SMTP server must listen on port 587 and understand TLS.
+WEBLATE_EMAIL_HOST=smtp.example.org
+WEBLATE_EMAIL_HOST_USER=
+WEBLATE_EMAIL_HOST_PASSWORD=
+WEBLATE_EMAIL_PORT=587
+WEBLATE_EMAIL_USE_TLS=1
+
+# ---- Optional: GitHub OAuth app for "open pull request" from Weblate --------
+# Create a GitHub OAuth app (Authorization callback URL:
+#   https://translate.eulerquest.de/accounts/complete/github/)
+#WEBLATE_SOCIAL_AUTH_GITHUB_KEY=
+#WEBLATE_SOCIAL_AUTH_GITHUB_SECRET=
+
+CLIENT_MAX_BODY_SIZE=1000M

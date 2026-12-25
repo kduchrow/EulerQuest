@@ -1,0 +1,53 @@
+# Weblate — self-hosted translation platform for EulerQuest (Unraid / Compose Manager)
+#
+# Stack directory example: /boot/compose/weblate
+#   1. copy docker-compose.yml and environment.example -> environment
+#   2. edit environment: WEBLATE_ADMIN_PASSWORD, POSTGRES_PASSWORD, e-mail settings
+#   3. Compose Manager -> Compose Up   (or: docker compose up -d)
+#
+# Reachable at http://<unraid-ip>:8090 — the public entry point is the Nginx Proxy
+# Manager host `translate.eulerquest.de` -> 172.16.10.10:8090 (HTTPS terminated there).
+# Images are pinned to the versions the upstream compose uses (Weblate 2026.12.2.0).
+services:
+  cache:
+    image: valkey/valkey:9.2.2
+    container_name: weblate-cache
+    volumes:
+      - ${WEBLATE_DATA_DIR:-/mnt/user/appdata/weblate}/redis:/data
+    command: [valkey-server, --save, "60", "1", --loglevel, warning]
+    restart: unless-stopped
+    read_only: true
+    networks: [weblate]
+
+  database:
+    image: postgres:19-alpine
+    container_name: weblate-db
+    volumes:
+      - ${WEBLATE_DATA_DIR:-/mnt/user/appdata/weblate}/postgres:/var/lib/postgresql
+    env_file:
+      - ./environment
+    restart: unless-stopped
+    networks: [weblate]
+
+  weblate:
+    image: weblate/weblate:2026.12.2.0
+    container_name: weblate
+    depends_on:
+      - cache
+      - database
+    volumes:
+      - ${WEBLATE_DATA_DIR:-/mnt/user/appdata/weblate}/weblate:/app/data
+      - ${WEBLATE_DATA_DIR:-/mnt/user/appdata/weblate}/cache:/app/cache
+    env_file:
+      - ./environment
+    ports:
+      - "8090:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    networks: [weblate]
+
+networks:
+  weblate: {}

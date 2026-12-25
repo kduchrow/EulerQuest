@@ -1,5 +1,5 @@
 """EulerQuest – gamified math trainer (federated, API-first, stdlib only)."""
 
-__version__ = "0.18.0"
+__version__ = "0.18.1"
 
 from . import envcompat  # noqa: F401,E402  (applies EULERQUEST_* <-> MATHQUEST_* aliases)
