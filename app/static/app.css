@@ -133,6 +133,9 @@ body.wb-open { overflow: hidden; }
 .growth-big svg { width: auto; max-width: 100%; max-height: 54vh; height: auto; display: block; }
 .growth-big.growth-start { transform: scale(var(--g0, .85)); opacity: .30; }
 .growth-big.growth-go { transform: scale(1); opacity: 1; }
+.growth-layers { display: flex; gap: 8px; justify-content: center; margin: 10px 0 2px; }
+.growth-big .g-sky, .growth-big .g-geo { transition: opacity .3s ease; }
+.growth-big.layer-no-sky .g-sky, .growth-big.layer-no-geo .g-geo { opacity: 0; }
 .growth-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .growth-badge { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12px; color: var(--accent-2); }
 .growth-badge.growth-new { color: var(--warn); border-color: var(--warn); }

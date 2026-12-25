@@ -27,6 +27,28 @@ A gamified math trainer in the spirit of Duolingo — but decentralized: everyon
 runs their own server, friends are added as peers, and the highscore is shared.
 Pure Python (stdlib only) + SQLite, no build step, no dependencies.
 
+## How the Geometrium grows (visual example)
+
+Every completed day and every confirmed validation mints a **seed**. Seeds alternate: odd seeds
+build the crystal form, even seeds deepen the night sky behind it — like a longer exposure. The
+artwork below is the same deterministic renderer the app uses (`growthSVG` in `app/static/index.html`,
+algo v3), animated from 1 to 200 seeds.
+
+![Geometrium growing from 1 to 200 seeds](docs/media/geometrium-howto.gif)
+
+- Full-quality video: [`docs/media/geometrium-howto.mp4`](docs/media/geometrium-howto.mp4) (1080×720, 19 s)
+- The form keeps growing step by step: first rings at 31 seeds, rays at 49, spokes at 63, branching at 75,
+  lattice + satellites at 125, jewels at 149, third-order filigree at 187.
+- The sky deepens with its own exposure: more stars, brighter hero stars, nebulae (first at 2, then 9, then
+  20 sky-seeds), dust lane at 12, bokeh at 30.
+- In the detail view the two layers can be toggled on/off to look at the form or the sky on its own.
+
+![Form and sky layers toggled](docs/media/geometrium-layers.png)
+
+![Eight seeds, eight skies](docs/media/geometrium-variations.png)
+
+![Evolution of one seed](docs/media/geometrium-evolution.png)
+
 ## Three units per day
 
 1. **🧠 Warm-up** — 5 mental-arithmetic tasks (level 1–10, adaptive; level 6+
@@ -727,6 +749,33 @@ uniqueness check. Two users could draw the same look. 0.14.0 makes forms genuine
 - Tests: `tests/test_growth_forms.py` (14: node-vs-python param parity both algos, v1 stability,
   fingerprint uniqueness over 3k seeds, claim retry on fingerprint/coarse collisions, legacy
   backfill collision re-seed, UI markers); full suite 187 tests.
+
+## Geometrium algo v3: alternating seeds grow a night-sky layer (0.15.0)
+
+- **Alternating seed budget:** with `algo_version = 3` the seeds split between the two layers:
+  odd seeds grow the geometry (`g = ceil(n/2)`), even seeds deepen the sky (`s = floor(n/2)`).
+  Geometry parameters, fingerprint and per-user coarse class stay those of v2 (a v3 run never
+  repeats a v2 geometry look, too); the sky is a separate deterministic stream (`mq-sky|<run_seed>`
+  plus per-feature streams for nebulae, stars, hero stars, dust, bokeh) so adding a seed never moves
+  existing stars.
+- **Sky layer (`gSky`):** a tinted radial night gradient (palette-derived, centre/radius/tint from the
+  seed), 1–3 nebula ellipses (fade in at 2 / 9 / 20 sky-seeds), an optional dust lane (12+), faint
+  bokeh (30+), a prefix-stable star field that gets denser and brighter with exposure plus 4-point
+  hero stars (one per 4 sky-seeds). No SVG filters (`feGaussianBlur`/`feTurbulence`) — radial gradients
+  only, so it stays cheap on phones; icon and Euler-belly get a minimal sky (tint + a few stars).
+- **Detail view:** the modal gets two toggles — `#glGeo` (Form) and `#glSky` (Himmel) — that toggle
+  `layer-no-geo` / `layer-no-sky` on `#growthBig`, hiding `.g-geo` / `.g-sky` (both always rendered,
+  both in the DOM). The renderer wraps its output in `<g class="g-sky">` and `<g class="g-geo">`;
+  `growthSVG(..., {bare: true})` returns just those groups (used by the Euler belly and the framing).
+- **Geometry pacing in v3:** because only every second seed goes to the form, v3 drives the detail
+  thresholds from `det = g * 1.6` and scales the radius by 0.78 so the 200-seed maximum keeps a 9 %
+  margin inside the viewBox (bbox 91–909 of 1000).
+- **Docs/media:** `docs/media/geometrium-howto.{gif,mp4}`, `geometrium-{evolution,variations,layers}.png`
+  (rendered from the real renderer with the fixed demo seed `howto-demo-10`; frames generated with
+  `resvg_py` + ffmpeg, script in the maintainer's scratch, not part of the runtime).
+- **Tests:** `tests/test_growth_forms.py` now also runs the JS↔Python parity check for algo 3, asserts
+  that v3 geometry params/fingerprints equal v2, that a new run gets `algo_version = 3`, and the sky /
+  toggle UI markers. Full suite: 189 tests OK. SW cache bumped (`mathquest-shell-v11`).
 
 ## Known PoC limits
 
