@@ -278,6 +278,7 @@ class Relay:
             await ws.close(code=1008, reason="bad relay id")
             return
         self.relays[rid] = ws
+        print(f"[relay {self.relay_id}] link relay {rid} url={hello.get('url') or '?'}", flush=True)
         for other in hello.get("relays") or []:
             self._learn_relay(other)
         self._touch_relay(rid)
@@ -449,6 +450,7 @@ class Relay:
         self.server_meta[sid] = {
             "server_id": sid, "name": name, "caps": caps, "discoverable": disc,
         }
+        print(f"[relay {self.relay_id}] register {sid} name={name!r} discoverable={disc} caps={','.join(caps)}", flush=True)
         ws._mq_server_id = sid
         await self._send(ws, {
             "type": "registered", "relay_id": self.relay_id, "server_id": sid,
@@ -492,6 +494,7 @@ class Relay:
             return
         self.servers.pop(sid, None)
         self.server_meta.pop(sid, None)
+        print(f"[relay {self.relay_id}] disconnect {sid}", flush=True)
         self._sync_directory_entry(sid)
         await self._broadcast_directory()
 
