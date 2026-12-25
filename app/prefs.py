@@ -1,4 +1,4 @@
-"""Per-user UI preferences (whiteboard settings, ...).
+"""Per-user UI preferences (language, whiteboard settings, ...).
 
 Stored as one JSON blob per user in ``user_prefs``. Every write is validated
 against a whitelist: unknown sections/keys and wrong types raise ValueError
@@ -8,7 +8,7 @@ sane default for existing accounts.
 """
 import json
 
-from . import db
+from . import db, i18n
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_prefs (
@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS user_prefs (
 """
 
 DEFAULTS = {
+    "language": "",          # "" = auto (browser language / instance default); else "de" | "en"
+    "reading_level": "",     # "" = standard; else "standard" | "simple" (simple language for learners)
     "whiteboard": {
         "mode": "auto",          # auto | fullscreen | inline
         "pen_width": 4,          # CSS px, 1..12
@@ -76,7 +78,15 @@ def validate_patch(patch):
         raise ValueError("Einstellungen zu groß")
     out = {}
     for section, value in patch.items():
-        if section == "whiteboard":
+        if section == "language":
+            if not isinstance(value, str) or (value != "" and not i18n.is_supported(value)):
+                raise ValueError("Unbekannte Sprache: %r" % (value,))
+            out[section] = value
+        elif section == "reading_level":
+            if value not in ("", "standard", "simple"):
+                raise ValueError("Unbekanntes Leseniveau: %r" % (value,))
+            out[section] = value
+        elif section == "whiteboard":
             out[section] = _validate_whiteboard(value)
         else:
             raise ValueError("Unbekannter Bereich: %s" % section)
@@ -94,18 +104,39 @@ def get(user_id):
         if isinstance(stored, dict):
             for section, section_defaults in prefs.items():
                 val = stored.get(section)
-                if isinstance(val, dict):
-                    for key in section_defaults:
-                        if key in val:
-                            section_defaults[key] = val[key]
+                if isinstance(section_defaults, dict):
+                    if isinstance(val, dict):
+                        for key in section_defaults:
+                            if key in val:
+                                section_defaults[key] = val[key]
+                elif section == "language" and isinstance(val, str):
+                    # migrate pre-0.18 values like "de-simple" -> language + reading_level
+                    if val.endswith("-simple") and i18n.is_supported(val[:-7]):
+                        prefs["language"] = val[:-7]
+                        if not prefs.get("reading_level"):
+                            prefs["reading_level"] = "simple"
+                    elif val == "" or i18n.is_supported(val):
+                        prefs[section] = val
+                elif section == "reading_level" and val in ("", "standard", "simple"):
+                    prefs[section] = val
     return prefs
 
 
 def update(user_id, patch):
+    if isinstance(patch, dict):
+        patch = dict(patch)
+        lang = patch.get("language")
+        if isinstance(lang, str) and lang.endswith("-simple") and i18n.is_supported(lang[:-7]):
+            # backwards compatible with the old combined codes ("de-simple")
+            patch["language"] = lang[:-7]
+            patch.setdefault("reading_level", "simple")
     clean = validate_patch(patch)
     cur = get(user_id)
     for section, values in clean.items():
-        cur[section].update(values)
+        if isinstance(cur.get(section), dict) and isinstance(values, dict):
+            cur[section].update(values)
+        else:
+            cur[section] = values
     db.execute(
         "INSERT INTO user_prefs(user_id, data, updated_at) VALUES(?,?,?) "
         "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",

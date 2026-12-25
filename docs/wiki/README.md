@@ -19,5 +19,6 @@ and [docs/INSTALL.md](../INSTALL.md); these pages cover the details.
 - [Geometrium reference](geometrium.md) — how the seed-grown artwork works
 - [Roadmap & known limits](roadmap.md) — ideas and PoC limits
 - [Name history: MathQuest → EulerQuest](name-history.md) — rename and compatibility notes
+- [Translations](translations.md) — language packs, simple language rules and Weblate workflow
 
 [← Repository README](../../README.md) · [Installation guide](../INSTALL.md)
