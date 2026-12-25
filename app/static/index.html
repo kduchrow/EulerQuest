@@ -61,7 +61,7 @@
       </g>
       <!-- Körper -->
       <ellipse cx="66" cy="95" rx="36" ry="32" fill="url(#eubody)"/>
-      <g clip-path="url(#eubelly)">
+      <g id="eulerBelly" clip-path="url(#eubelly)">
         <rect x="38" y="72" width="56" height="46" fill="#1e1745"/>
         <rect x="38" y="72" width="56" height="46" fill="url(#eugrid)" opacity="0.85"/>
         <!-- Minidiagramm: Parabel + Punkte -->
@@ -1127,12 +1127,37 @@ let GROWTH_BOOTED = false;
 
 function gHash(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function gRng(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+// v2 (algo >= 2): 64-bit FNV-1a + splitmix64 -> 2^64 parameter space (v1 stays 32-bit)
+const G_MASK64 = (1n << 64n) - 1n;
+function gHash64(s) { let h = 0xcbf29ce484222325n; for (let i = 0; i < s.length; i++) { h ^= BigInt(s.charCodeAt(i)); h = (h * 0x100000001b3n) & G_MASK64; } return h; }
+function gRng64(seed) {
+  let s = seed & G_MASK64;
+  return function () {
+    s = (s + 0x9E3779B97F4A7C15n) & G_MASK64;
+    let z = s;
+    z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & G_MASK64;
+    z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & G_MASK64;
+    z = z ^ (z >> 31n);
+    return Number(z >> 11n) / 9007199254740992;
+  };
+}
+function gRngFor(domain, runSeed, algo) {
+  const key = domain + runSeed;
+  return (algo || 1) >= 2 ? gRng64(gHash64(key)) : gRng(gHash(key));
+}
 const G_PALETTES = [
   ["#eaf4ff", "#7cc8ff", "#4a78ff"], ["#f3e8ff", "#b18bff", "#6a5cff"],
   ["#d6fffb", "#ff5ad6", "#6bff8e"], ["#aef7e6", "#2fa9a8", "#2a4d8f"],
   ["#fff0c2", "#ffc857", "#ff7a59"], ["#fff3c4", "#ff9f43", "#e03131"],
   ["#ffe3f1", "#c78bff", "#5c7cff"], ["#c8f7ff", "#39b8d8", "#2346a8"],
   ["#e8ffd6", "#7ccf6a", "#1f7a5c"], ["#ffffff", "#ffc4dd", "#b8b5ff"],
+  ["#fff1ec", "#ff8a6b", "#c93b5b"], ["#eafff5", "#6ff0c4", "#1c8f7a"],
+  ["#fff7db", "#f5b942", "#8a4b12"], ["#fff0f3", "#f0a6a6", "#a34a6e"],
+  ["#e8e0ff", "#7a5cff", "#2b1b6b"], ["#d8fff4", "#3ee0c0", "#0f6f8f"],
+  ["#fff4e0", "#e0b070", "#8c5a2b"], ["#ffe8f4", "#d05aa8", "#5a1f6b"],
+  ["#f7ffd6", "#b6e33f", "#3f7a1f"], ["#f2f2f7", "#a9a9c4", "#4a4a66"],
+  ["#ffe6c7", "#ff6b3d", "#7a1330"], ["#e6fff9", "#57ffd1", "#7a5cff"],
+  ["#ffeede", "#e08a4f", "#6e2f1f"], ["#fff6e9", "#ff9ec4", "#2a9d8f"],
 ];
 function gHex(h) { const s = h.replace("#", ""); return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)]; }
 function gMix(a, b, t) { t = Math.max(0, Math.min(1, t)); return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)]; }
@@ -1146,18 +1171,25 @@ function gPoly(pts, c, alpha, stroke, sw) {
 function gLine(pts, c, o, w) { return '<polyline points="' + gPts(pts) + '" fill="none" stroke="rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')" stroke-opacity="' + o + '" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"/>'; }
 function gCircle(x, y, r, c, o, stroke, sw) { return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + r.toFixed(1) + '" ' + gFill(c, o) + (stroke ? ' stroke="rgb(' + stroke[0] + ',' + stroke[1] + ',' + stroke[2] + ')" stroke-opacity="' + (stroke[3] == null ? 0.4 : stroke[3]) + '" stroke-width="' + (sw || 1) + '"' : "") + '/>'; }
 
-function growthParams(runSeed) {
-  const r = gRng(gHash("mq-growth|" + runSeed));
+function growthParams(runSeed, algo) {
+  algo = algo || 1;
+  const v2 = algo >= 2;
+  const r = gRngFor("mq-growth|", runSeed, algo);
   const family = r() < 0.22 ? "bloom" : "crystal";
-  const pal = G_PALETTES[Math.floor(r() * G_PALETTES.length)].map(gHex);
-  const k = [4, 5, 6, 6, 6, 8][Math.floor(r() * 6)];
-  const delta = (Math.PI / k) * (1.35 + r() * 0.35);
-  const branchK = 0.36 + r() * 0.14;
-  const branchW = 0.030 + r() * 0.018;
-  const facet = ["kite", "petal", "needle", "diamond", "leaf"][Math.floor(r() * 5)];
-  const core = ["kstar", "star", "flower", "ring"][Math.floor(r() * 4)];
+  const palIdx = Math.floor(r() * (v2 ? G_PALETTES.length : 10));
+  const pal = G_PALETTES[palIdx].map(gHex);
+  const ks = v2 ? [3, 4, 5, 6, 6, 6, 7, 8, 10, 12] : [4, 5, 6, 6, 6, 8];
+  const k = ks[Math.floor(r() * ks.length)];
+  const delta = v2 ? (Math.PI / k) * (1.30 + r() * 0.45) : (Math.PI / k) * (1.35 + r() * 0.35);
+  const branchK = v2 ? 0.34 + r() * 0.18 : 0.36 + r() * 0.14;
+  const branchW = v2 ? 0.028 + r() * 0.022 : 0.030 + r() * 0.018;
+  const facets = v2 ? ["kite", "petal", "needle", "diamond", "leaf", "blade", "fan"] : ["kite", "petal", "needle", "diamond", "leaf"];
+  const facet = facets[Math.floor(r() * facets.length)];
+  const cores = v2 ? ["kstar", "star", "flower", "ring", "gem", "halo"] : ["kstar", "star", "flower", "ring"];
+  const core = cores[Math.floor(r() * cores.length)];
   const ringRot = r() * Math.PI / k;
-  return { family: family, pal: pal, k: k, delta: delta, branchK: branchK, branchW: branchW, facet: facet, core: core, ringRot: ringRot };
+  const twist = v2 ? (r() - 0.5) * 1.2 : 0;
+  return { algo: algo, family: family, palIdx: palIdx, pal: pal, k: k, delta: delta, branchK: branchK, branchW: branchW, facet: facet, core: core, ringRot: ringRot, twist: twist };
 }
 function growthRadius(n) { return 430 * (0.34 + 0.66 * Math.pow(Math.min(1, n / 200), 0.42)); }
 
@@ -1171,6 +1203,12 @@ function gFacet(x0, y0, ang, L, w, col, alpha, style) {
   } else if (style === "leaf") {
     outline = [[0, 0], [0.28 * L, -0.85 * w], [0.62 * L, -1.05 * w], [0.9 * L, -0.4 * w], [L, 0], [0.9 * L, 0.18 * w], [0.62 * L, 0.42 * w], [0.28 * L, 0.32 * w]];
     hi = [[0, 0], [0.28 * L, -0.85 * w], [0.62 * L, -1.05 * w], [0.9 * L, -0.4 * w], [L, 0]];
+  } else if (style === "blade") {
+    outline = [[0, 0], [0.42 * L, -0.55 * w], [0.86 * L, -0.9 * w], [L, 0], [0.86 * L, 0.9 * w], [0.42 * L, 0.55 * w]];
+    hi = [[0, 0], [0.42 * L, -0.55 * w], [0.86 * L, -0.9 * w], [L, 0]];
+  } else if (style === "fan") {
+    outline = [[0, 0], [0.16 * L, -0.6 * w], [0.5 * L, -1.35 * w], [L, -0.5 * w], [L, 0.5 * w], [0.5 * L, 1.35 * w], [0.16 * L, 0.6 * w]];
+    hi = [[0, 0], [0.16 * L, -0.6 * w], [0.5 * L, -1.35 * w], [L, -0.5 * w], [L, 0]];
   } else {
     if (style === "needle") { L *= 1.16; w *= 0.42; }
     else if (style === "diamond") { L *= 0.80; w *= 1.45; }
@@ -1204,7 +1242,7 @@ function gCrystal(p, runSeed, kinds, opts) {
   function pol(r, a) { return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
   const ax0 = -Math.PI / 2;
   const axes = []; for (let i = 0; i < k; i++) axes.push(ax0 + 2 * Math.PI * i / k);
-  const gr = gRng(gHash("mq-geo|" + runSeed));
+  const gr = gRngFor("mq-geo|", runSeed, p.algo);
 
   // glow
   if (!opts.icon) {
@@ -1269,10 +1307,12 @@ function gCrystal(p, runSeed, kinds, opts) {
   });
   for (let t = 0; t < tierRs.length; t++) {
     const rt = tierRs[t], f = rt / R;
+    const tw = p.twist ? p.twist * f : 0;
     const L = R * p.branchK * (1 - 0.50 * f) * (0.88 + 0.24 * (((t * 7919) % 100) / 100));
     const wd = R * p.branchW * (1 - 0.55 * f) * (0.85 + 0.3 * (((t * 104729) % 100) / 100));
     const col = grad(0.12 + 0.88 * f);
-    axes.forEach(function (a) {
+    axes.forEach(function (a0) {
+      const a = a0 + tw;
       [-1, 1].forEach(function (sgn) {
         const ang = a + sgn * p.delta, x0y0 = pol(rt, a), x0 = x0y0[0], y0 = x0y0[1];
         part.push(gFacet(x0, y0, ang, L * 0.98, wd, col, 225, p.facet));
@@ -1300,7 +1340,8 @@ function gCrystal(p, runSeed, kinds, opts) {
   // lattice
   if (n >= 100) {
     for (let t = 1; t < tierRs.length; t += 2) {
-      const verts = axes.map(function (a) { return pol(tierRs[t], a + p.delta); });
+      const twl = p.twist ? p.twist * (tierRs[t] / R) : 0;
+      const verts = axes.map(function (a) { return pol(tierRs[t], a + twl + p.delta); });
       part.push(gLine(verts.concat([verts[0]]), gMix(pal[2], [200, 235, 255], 0.35), 0.12, 0.7));
     }
   }
@@ -1316,6 +1357,20 @@ function gCrystal(p, runSeed, kinds, opts) {
       part.push(gPoly(pts, grad(0.45 - 0.25 * rr[0]), rr[1], gShade(pal[0], 0.4), 1.1));
     });
     part.push(gCircle(cx, cy, coreR * 0.2, [255, 250, 235], 0.94));
+  } else if (p.core === "gem") {
+    const outer = axes.map(function (a) { return pol(coreR, a); });
+    part.push(gPoly(outer, grad(0.25), 0.94, gShade(pal[0], 0.4), 1.2));
+    const inner = axes.map(function (a) { return pol(coreR * 0.55, a + Math.PI / k); });
+    part.push(gPoly(inner, gShade(grad(0.6), -0.12), 0.9));
+    part.push(gPoly(inner.map(function (q) { return [cx + (q[0] - cx) * 0.5, cy + (q[1] - cy) * 0.5]; }), [255, 250, 235], 0.85));
+  } else if (p.core === "halo") {
+    for (let i = 0; i < k * 2; i++) {
+      const a = ax0 + Math.PI * i / k;
+      const o = pol(coreR * 0.82, a);
+      part.push(gStar(o[0], o[1], coreR * (i % 2 ? 0.10 : 0.16), a, 4, gShade(pal[2], 0.3), 0.85));
+    }
+    part.push(gCircle(cx, cy, coreR * 0.34, grad(0.4), 0.9));
+    part.push(gCircle(cx, cy, coreR * 0.16, [255, 250, 235], 0.95));
   } else if (p.core === "star") {
     const pts = []; for (let i = 0; i < k * 2; i++) pts.push(pol(coreR * (i % 2 === 0 ? 0.95 : 0.42), -Math.PI / 2 + Math.PI * i / k));
     part.push(gPoly(pts, grad(0.3), 0.92, gShade(pal[0], 0.4), 1.1));
@@ -1338,7 +1393,7 @@ function gCrystal(p, runSeed, kinds, opts) {
   }
   // sparkles
   if (n >= 80 && !opts.icon) {
-    const sr = gRng(gHash("mq-spark|" + runSeed));
+    const sr = gRngFor("mq-spark|", runSeed, p.algo);
     const count = Math.floor(18 + n * 0.35);
     for (let i = 0; i < count; i++) {
       const rr = R * (0.35 + 0.72 * sr()), aa = sr() * 2 * Math.PI;
@@ -1347,6 +1402,7 @@ function gCrystal(p, runSeed, kinds, opts) {
       part.push(gCircle(pt[0], pt[1], s, [235, 245, 255], 0.6 + sr() * 0.35));
     }
   }
+  if (opts.bare) return part.join("");
   const cls = opts.cls || "growth-svg";
   return '<svg class="' + cls + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dein Geometrium">' + part.join("") + '</svg>';
 }
@@ -1355,7 +1411,7 @@ function gBloom(p, runSeed, kinds, opts) {
   opts = opts || {};
   const n = kinds.length, cx = 500, cy = 500;
   const R = growthRadius(n);
-  const r = gRng(gHash("mq-bloom|" + runSeed));
+  const r = gRngFor("mq-bloom|", runSeed, p.algo);
   const pal = p.pal;
   function grad(t) { t = Math.max(0, Math.min(1, t)); return t < 0.5 ? gMix(pal[0], pal[1], t * 2) : gMix(pal[1], pal[2], (t - 0.5) * 2); }
   const part = [];
@@ -1379,6 +1435,7 @@ function gBloom(p, runSeed, kinds, opts) {
     part.push(gPoly(hi, gShade(pp.col, 0.20), 0.86));
   });
   [[0.16, 0.94], [0.09, 1]].forEach(function (d) { part.push(gCircle(cx, cy, R * d[0], gShade(pal[0], 0.2), d[1])); });
+  if (opts.bare) return part.join("");
   return '<svg class="' + (opts.cls || "growth-svg") + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dein Geometrium">' + part.join("") + '</svg>';
 }
 
@@ -1388,7 +1445,7 @@ function growthSVG(runSeed, kinds, opts) {
   if (!kinds.length) {
     return '<svg class="' + (opts.cls || "growth-svg") + '" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg"><circle cx="500" cy="500" r="60" fill="none" stroke="rgb(120,120,180)" stroke-opacity="0.35" stroke-width="8" stroke-dasharray="18 22"/></svg>';
   }
-  const p = growthParams(runSeed);
+  const p = growthParams(runSeed, opts.algo);
   return p.family === "bloom" ? gBloom(p, runSeed, kinds, opts) : gCrystal(p, runSeed, kinds, opts);
 }
 
@@ -1396,8 +1453,21 @@ function renderGrowthIcon() {
   const el = $("growthIcon");
   if (!el) return;
   const run = GROWTH && GROWTH.run;
-  if (run && (run.kinds || []).length) el.innerHTML = growthSVG(run.run_seed, run.kinds, { icon: true });
+  if (run && (run.kinds || []).length) el.innerHTML = growthSVG(run.run_seed, run.kinds, { icon: true, algo: run.algo_version });
   else el.innerHTML = '<span class="muted" style="font-size:11px">noch leer</span>';
+  renderEulerBelly();
+}
+
+const G_DEFAULT_BELLY = '<rect x="38" y="72" width="56" height="46" fill="#1e1745"/><rect x="38" y="72" width="56" height="46" fill="url(#eugrid)" opacity="0.85"/><path d="M46 104 Q66 78 86 104" fill="none" stroke="#7cf0b4" stroke-width="2.2" stroke-linecap="round"/><circle cx="56" cy="96" r="2.4" fill="#ffc857"/><circle cx="66" cy="90" r="2.4" fill="#ffc857"/><circle cx="76" cy="96" r="2.4" fill="#ffc857"/>';
+function renderEulerBelly() {
+  const g = document.getElementById("eulerBelly");
+  if (!g) return;
+  const run = GROWTH && GROWTH.run;
+  if (!run || !(run.kinds || []).length) { g.innerHTML = G_DEFAULT_BELLY; return; }
+  // Euler carries the user's current Geometrium on his belly (nested svg, clipped by #eubelly)
+  g.innerHTML = '<rect x="38" y="72" width="56" height="46" fill="#0b0a1a"/>' +
+    '<svg x="41" y="74" width="50" height="44" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet">' +
+    growthSVG(run.run_seed, run.kinds, { icon: true, bare: true, algo: run.algo_version }) + '</svg>';
 }
 
 async function loadGrowth(opts) {
@@ -1459,7 +1529,7 @@ function openGrowth(opts) {
   if (gal.length) {
     galHtml = '<div class="lesson-title" style="margin-top:14px">🖼️ Galerie deiner früheren Läufe</div><div class="growth-gallery">' +
       gal.map(function (g) {
-        return '<div class="gg">' + growthSVG(g.run_seed, g.kinds || new Array(g.seed_count || 0).fill("day"), { icon: true }) +
+        return '<div class="gg">' + growthSVG(g.run_seed, g.kinds || new Array(g.seed_count || 0).fill("day"), { icon: true, algo: g.algo_version }) +
           '<div>' + escapeHtml(String(g.days || 0)) + ' Tage</div><div>' + escapeHtml(String(g.ended_day || '')) + '</div></div>';
       }).join("") + '</div>';
   }
@@ -1474,7 +1544,7 @@ function openGrowth(opts) {
       '<div class="growth-meta"><span class="growth-badge">Tag ' + escapeHtml(String(run.days || 0)) + '</span> ' +
         '<span class="growth-badge">' + escapeHtml(String(run.seed_count || 0)) + ' Seeds</span> ' +
         '<span class="growth-badge">Streak ' + escapeHtml(String((STATE && STATE.me && STATE.me.streak) || 0)) + '</span> ' + badge + '</div>' +
-      '<div class="growth-big' + ((prev < total) ? '' : ' in') + '" id="growthBig" style="--g0:' + prevRatio.toFixed(3) + '">' + growthSVG(run.run_seed, kinds, {}) + '</div>' +
+      '<div class="growth-big' + ((prev < total) ? '' : ' in') + '" id="growthBig" style="--g0:' + prevRatio.toFixed(3) + '">' + growthSVG(run.run_seed, kinds, { algo: run.algo_version }) + '</div>' +
       '<div class="muted" style="font-size:12px;text-align:center;margin-top:4px">Gestartet ' + escapeHtml(run.started_day || "") + ' · wächst mit jedem Tag und jeder bestätigten Validierung</div>' +
       galHtml +
     '</div>';
