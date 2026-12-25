@@ -73,7 +73,7 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("mathquest-shell-v8", sw)
+        self.assertIn("mathquest-shell-v9", sw)
 
     def test_relay_mesh_ui_markers(self):
         _, html = self._fetch("/")
@@ -98,6 +98,13 @@ class UiLayoutTests(unittest.TestCase):
         _, css = self._fetch("/static/app.css")
         for marker in (".growth-overlay", ".growth-big.growth-start", ".growth-badge", ".growth-icon svg"):
             self.assertIn(marker, css, marker)
+
+    def test_whiteboard_tools_markers(self):
+        _, html = self._fetch("/")
+        for marker in ('id="wbEraserBtn"', "function wbToggleEraser(", "function wbExportPng(",
+                       "function wbSyncTools(", 'data-color="#ff6b81"', 'data-color="#7cc8ff"',
+                       "destination-out", "WB_KEYHANDLER", "function wbBaseWidth("):
+            self.assertIn(marker, html, marker)
 
     def test_css_is_served(self):
         status, css = self._fetch("/static/app.css")

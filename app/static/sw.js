@@ -1,5 +1,5 @@
 // Minimal service worker: network-first, cached shell as offline fallback.
-const CACHE = "mathquest-shell-v8";
+const CACHE = "mathquest-shell-v9";
 const SHELL = [
   "/",
   "/static/app.css",
