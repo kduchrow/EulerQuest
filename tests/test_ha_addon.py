@@ -15,7 +15,7 @@ os.environ.setdefault("MATHQUEST_MATRIX_ENABLED", "0")
 
 from app import server  # noqa: E402
 
-ADDON = os.path.join(ROOT, "ha-addon", "mathquest")
+ADDON = os.path.join(ROOT, "ha-addon", "eulerquest")
 
 
 class HaAddonTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class HaAddonTests(unittest.TestCase):
 
     def test_config_yaml_is_a_valid_ingress_addon(self):
         text = self._read("config.yaml")
-        for needle in ("slug: mathquest", "ingress: true", "ingress_port: 8488",
+        for needle in ("slug: eulerquest", "ingress: true", "ingress_port: 8488",
                        "startup: application", "boot: auto", "ports:", "amd64", "aarch64",
                        "ingress_entry: /"):
             self.assertIn(needle, text)
@@ -34,7 +34,7 @@ class HaAddonTests(unittest.TestCase):
         except Exception:
             self.skipTest("PyYAML not installed")
         cfg = yaml.safe_load(text)
-        self.assertEqual(cfg["slug"], "mathquest")
+        self.assertEqual(cfg["slug"], "eulerquest")
         self.assertTrue(cfg["ingress"])
         self.assertEqual(cfg["ingress_port"], 8488)
         self.assertEqual(sorted(cfg["arch"]), ["aarch64", "amd64"])
@@ -48,7 +48,7 @@ class HaAddonTests(unittest.TestCase):
 
     def test_dockerfile_wraps_the_published_image(self):
         text = self._read("Dockerfile")
-        self.assertIn("FROM ghcr.io/kduchrow/mathquest:latest", text)
+        self.assertIn("FROM ghcr.io/kduchrow/eulerquest:latest", text)
         self.assertIn('ENTRYPOINT ["/bin/sh", "/run.sh"]', text)
         self.assertIn("COPY run.sh /run.sh", text)
 
@@ -96,7 +96,7 @@ class HaAddonTests(unittest.TestCase):
     def test_one_click_my_home_assistant_button_and_install_docs(self):
         from urllib.parse import quote
         target = "https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=" + quote(
-            "https://github.com/kduchrow/MathQuest", safe="")
+            "https://github.com/kduchrow/EulerQuest", safe="")
         for name in (os.path.join(ROOT, "docs", "INSTALL.md"),
                      os.path.join(ROOT, "README.md"),
                      os.path.join(ADDON, "README.md")):

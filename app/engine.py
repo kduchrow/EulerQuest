@@ -804,7 +804,7 @@ def _peer_get(peer, timeout=1.5):
         return relay.peer_request(url, "/api/v1/federation/export", None, timeout=timeout)
     import urllib.request
 
-    req = urllib.request.Request(url + "/api/v1/federation/export", headers={"User-Agent": "MathQuest/0.1"})
+    req = urllib.request.Request(url + "/api/v1/federation/export", headers={"User-Agent": "EulerQuest/0.1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(512 * 1024)
     data = json.loads(raw.decode("utf-8"))

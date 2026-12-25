@@ -1,19 +1,19 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>MathQuest</Name>
-  <Repository>ghcr.io/kduchrow/mathquest:latest</Repository>
+  <Name>EulerQuest</Name>
+  <Repository>ghcr.io/kduchrow/eulerquest:latest</Repository>
   <Registry>https://ghcr.io/</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/kduchrow/MathQuest/issues</Support>
-  <Project>https://github.com/kduchrow/MathQuest</Project>
-  <Overview>MathQuest – gamified math trainer. Three units every day: warm-up (mental arithmetic), equation (solve for x) and a challenge above your level with an explanation. Points, streak, highscore; decentralized via friend servers. API-first; web UI and API on port 8488.</Overview>
+  <Support>https://github.com/kduchrow/EulerQuest/issues</Support>
+  <Project>https://github.com/kduchrow/EulerQuest</Project>
+  <Overview>EulerQuest – gamified math trainer. Three units every day: warm-up (mental arithmetic), equation (solve for x) and a challenge above your level with an explanation. Points, streak, highscore; decentralized via friend servers. API-first; web UI and API on port 8488.</Overview>
   <Category>GameServer: Tools:</Category>
-  <Icon>https://raw.githubusercontent.com/kduchrow/MathQuest/main/app/static/euler.svg</Icon>
+  <Icon>https://raw.githubusercontent.com/kduchrow/EulerQuest/main/app/static/euler.svg</Icon>
   <WebUI>http://[IP]:[PORT:8488]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/kduchrow/MathQuest/main/unraid/mathquest.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/kduchrow/EulerQuest/main/unraid/eulerquest.xml</TemplateURL>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
@@ -22,8 +22,8 @@
   <DonateLink/>
   <Requires/>
   <Config Name="Web UI / API port" Target="8488" Default="8488" Mode="tcp" Description="HTTP port of the web UI and JSON API" Type="Port" Display="always" Required="true" Mask="false">8488</Config>
-  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/mathquest" Mode="rw" Description="Holds the SQLite database mathquest.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mathquest</Config>
-  <Config Name="Node name" Target="MATHQUEST_NODE_NAME" Default="My MathQuest Server" Mode="" Description="Name of this server in the highscore/federation" Type="Variable" Display="always" Required="true" Mask="false">My MathQuest Server</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/eulerquest" Mode="rw" Description="Holds the SQLite database mathquest.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/eulerquest</Config>
+  <Config Name="Node name" Target="MATHQUEST_NODE_NAME" Default="My EulerQuest Server" Mode="" Description="Name of this server in the highscore/federation" Type="Variable" Display="always" Required="true" Mask="false">My EulerQuest Server</Config>
   <Config Name="Node URL" Target="MATHQUEST_NODE_URL" Default="https://math.example.com" Mode="" Description="Public URL as shown in friend lists" Type="Variable" Display="always" Required="false" Mask="false">https://math.example.com</Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID (Unraid: 99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny HTTP client for the MathQuest bridge (cron + manual checks).
+"""Tiny HTTP client for the EulerQuest bridge (cron + manual checks).
 
 Usage:
   python3 bridge.py tasks          # Tages-Nachricht

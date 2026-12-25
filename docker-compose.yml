@@ -1,8 +1,8 @@
 services:
-  mathquest:
+  eulerquest:
     build: .
-    image: mathquest:0.1.0
-    container_name: mathquest
+    image: eulerquest:0.17.0
+    container_name: eulerquest
     restart: unless-stopped
     ports:
       - "8488:8488"

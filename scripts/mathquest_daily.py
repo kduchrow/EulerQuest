@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cron-Bridge: holt die Tagesaufgaben aus MathQuest und gibt sie als Text aus.
+"""Cron-Bridge: holt die Tagesaufgaben aus EulerQuest und gibt sie als Text aus.
 
 Läuft ohne LLM (cron no_agent) und wird von Hermes in den Chat geliefert.
 """
@@ -41,7 +41,7 @@ def main():
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
-        print(f"🦉 Euler: MathQuest antwortet gerade nicht ({exc}).")
+        print(f"🦉 Euler: EulerQuest antwortet gerade nicht ({exc}).")
         return
     print(data.get("message", "").rstrip())
 

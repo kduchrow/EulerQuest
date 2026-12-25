@@ -1,6 +1,6 @@
-# Installing MathQuest
+# Installing EulerQuest
 
-MathQuest is one small Python service with a SQLite database — no external database, no build
+EulerQuest is one small Python service with a SQLite database — no external database, no build
 step. Pick whichever hosting option fits your household.
 
 - [Home Assistant add-on](#home-assistant-add-on-recommended-if-you-run-home-assistant)
@@ -13,26 +13,26 @@ step. Pick whichever hosting option fits your household.
 
 ## Home Assistant add-on (recommended if you run Home Assistant)
 
-The add-on runs MathQuest inside Home Assistant and shows it as a sidebar panel via **ingress**;
+The add-on runs EulerQuest inside Home Assistant and shows it as a sidebar panel via **ingress**;
 the HA companion app works without any port forwarding or certificate.
 
-[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FMathQuest)
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FEulerQuest)
 
 Click the button above (it opens your own Home Assistant instance and pre-fills the repository URL),
 then:
 
 1. Confirm **Add** and close the dialog.
-2. **Settings → Add-ons → Add-on Store** → scroll to the **MathQuest** section → **MathQuest** → **Install**.
+2. **Settings → Add-ons → Add-on Store** → scroll to the **EulerQuest** section → **EulerQuest** → **Install**.
 3. Open the **Configuration** tab and adjust the options if needed (see below).
-4. **Start** the add-on and click **Open web UI** — or open **MathQuest** from the HA sidebar
+4. **Start** the add-on and click **Open web UI** — or open **EulerQuest** from the HA sidebar
    (the add-on registers a panel there once started).
 
 Without the button: **Settings → Add-ons → Add-on Store → ⋮ → Repositories** → paste
-`https://github.com/kduchrow/MathQuest` → **Add** → close → install **MathQuest** from the store.
+`https://github.com/kduchrow/EulerQuest` → **Add** → close → install **EulerQuest** from the store.
 
 ### Add-on options
 
-- `node_name` — name of this server in the leaderboard and friend lists (default `MathQuest`)
+- `node_name` — name of this server in the leaderboard and friend lists (default `EulerQuest`)
 - `node_url` — optional public URL of this server, only needed for federation with other servers
 - `admin_users` — comma separated usernames that get the admin page (`/static/admin.html`)
 - `timezone` — timezone for day rollover and streak (default `Europe/Berlin`)
@@ -53,7 +53,7 @@ a backup before uninstalling; uninstalling with "remove add-on data" deletes it.
 - The **ingress** URL (`/api/hassio_ingress/<token>/`) is ideal for the HA app and the sidebar
   panel. The token changes per session, so it is not a stable origin for a PWA install.
 - The add-on also publishes port **8488** on the host. Open `http://<home-assistant-host>:8488/`
-  in a phone browser to install MathQuest as a PWA ("Add to home screen"). The service worker is
+  in a phone browser to install EulerQuest as a PWA ("Add to home screen"). The service worker is
   only registered on that direct port, on purpose.
 - If you do not want the port reachable from your LAN, remove the `8488/tcp` mapping in the
   add-on's network settings; ingress keeps working.
@@ -61,8 +61,8 @@ a backup before uninstalling; uninstalling with "remove add-on data" deletes it.
 ## Docker Compose
 
 ```bash
-git clone https://github.com/kduchrow/MathQuest.git
-cd MathQuest
+git clone https://github.com/kduchrow/EulerQuest.git
+cd EulerQuest
 cp .env.example .env      # edit node name / URL if you like
 docker compose up -d
 ```
@@ -73,22 +73,22 @@ container). Open `http://localhost:8488/`.
 Image reference if you prefer plain `docker run`:
 
 ```bash
-docker run -d --name mathquest -p 8488:8488 \
+docker run -d --name eulerquest -p 8488:8488 \
   -v "$PWD/data:/data" \
   -e MATHQUEST_PORT=8488 \
   -e MATHQUEST_DB=/data/mathquest.db \
-  -e MATHQUEST_NODE_NAME="My MathQuest" \
-  ghcr.io/kduchrow/mathquest:latest
+  -e MATHQUEST_NODE_NAME="My EulerQuest" \
+  ghcr.io/kduchrow/eulerquest:latest
 ```
 
 The image is published for `linux/amd64` and `linux/arm64`.
 
 ## Unraid
 
-Import the template `unraid/mathquest.xml` (Community Applications → *Template URL*:
-`https://raw.githubusercontent.com/kduchrow/MathQuest/main/unraid/mathquest.xml`), or add the
+Import the template `unraid/eulerquest.xml` (Community Applications → *Template URL*:
+`https://raw.githubusercontent.com/kduchrow/EulerQuest/main/unraid/eulerquest.xml`), or add the
 container manually from the same image. Set the appdata path (default
-`/mnt/user/appdata/mathquest`), port `8488` and optionally `MATHQUEST_NODE_NAME` /
+`/mnt/user/appdata/eulerquest`), port `8488` and optionally `MATHQUEST_NODE_NAME` /
 `MATHQUEST_NODE_URL`. The entrypoint chowns the appdata directory to `PUID`/`PGID` (99:100 on
 Unraid) before dropping privileges.
 
@@ -97,8 +97,8 @@ Unraid) before dropping privileges.
 Requires Python 3.11+ (stdlib only; optional `websockets` for relays).
 
 ```bash
-git clone https://github.com/kduchrow/MathQuest.git
-cd MathQuest
+git clone https://github.com/kduchrow/EulerQuest.git
+cd EulerQuest
 python3 -m venv .venv && . .venv/bin/activate
 pip install "websockets>=13,<16"   # optional, only needed for relays
 MATHQUEST_PORT=8488 MATHQUEST_DB=./data/mathquest.db python3 run.py
@@ -132,7 +132,7 @@ unit of your choice. Open `http://localhost:8488/`.
 
 - The instance snapshots its SQLite database once a day into `<db dir>/backups` and keeps
   `MATHQUEST_BACKUP_KEEP` (default 14) copies. The admin page lists and downloads them.
-- **Updating the add-on:** Settings → Add-ons → MathQuest → **Update** (rebuilds the wrapper
+- **Updating the add-on:** Settings → Add-ons → EulerQuest → **Update** (rebuilds the wrapper
   around the latest image). Your `/data` stays untouched.
 - **Updating Docker:** `docker compose pull && docker compose up -d`.
 - Before major updates: download a backup from the admin page or copy the `data/` directory.
@@ -141,7 +141,7 @@ unit of your choice. Open `http://localhost:8488/`.
 
 - **Blank panel in Home Assistant:** the add-on needs ingress headers (`X-Frame-Options:
   SAMEORIGIN`). This is built into 0.16.0+ — make sure the add-on is running and reload the
-  panel; check the add-on log (Settings → Add-ons → MathQuest → Log).
+  panel; check the add-on log (Settings → Add-ons → EulerQuest → Log).
 - **Port 8488 already in use:** change the host port in the add-on network settings or the
   compose mapping; ingress does not need the published port.
 - **"readonly database" in Docker/Unraid:** the data directory is not writable by the container

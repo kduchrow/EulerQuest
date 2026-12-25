@@ -1,7 +1,8 @@
 """Outbound webhook for physical-world rewards (issue #13).
 
 Configure with MATHQUEST_WEBHOOK_URL (+ optional MATHQUEST_WEBHOOK_SECRET for an
-HMAC-SHA256 signature in X-MathQuest-Signature). Delivery is best effort and
+HMAC-SHA256 signature in X-EulerQuest-Signature, with X-MathQuest-Signature kept
+for backwards compatibility). Delivery is best effort and
 asynchronous, so an unreachable receiver can never slow down or break an answer.
 """
 import hashlib
@@ -52,9 +53,11 @@ def deliver(payload, url=None, secret=None, retries=3, base_backoff=1.0, timeout
     if not url:
         return False
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": "MathQuest-Webhook/1"}
+    headers = {"Content-Type": "application/json", "User-Agent": "EulerQuest-Webhook/1"}
     if secret:
-        headers["X-MathQuest-Signature"] = sign(secret, body)
+        signature = sign(secret, body)
+        headers["X-EulerQuest-Signature"] = signature
+        headers["X-MathQuest-Signature"] = signature  # legacy receivers
     for attempt in range(max(0, int(retries)) + 1):
         try:
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")

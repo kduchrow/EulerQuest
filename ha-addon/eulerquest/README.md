@@ -1,23 +1,23 @@
-# MathQuest — Home Assistant add-on
+# EulerQuest — Home Assistant add-on
 
-Runs a personal MathQuest instance (Python + SQLite, no external services) inside Home
+Runs a personal EulerQuest instance (Python + SQLite, no external services) inside Home
 Assistant. The web UI appears as a sidebar panel via **ingress**; the HA companion app
 works out of the box (no port forwarding, no extra certificate).
 
 ## Install
 
-[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FMathQuest)
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FEulerQuest)
 
 Or manually:
 
 1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories**
-2. Add `https://github.com/kduchrow/MathQuest` and close the dialog.
-3. Pick **MathQuest** from the store (section "MathQuest"), click **Install** and wait for
+2. Add `https://github.com/kduchrow/EulerQuest` and close the dialog.
+3. Pick **EulerQuest** from the store (section "EulerQuest"), click **Install** and wait for
    the image pull.
 4. Optional: open the **Configuration** tab and set `node_name`, `node_url` (public URL shown
    to friends), `admin_users` (comma separated usernames allowed to open the admin page) and
    `timezone`.
-5. **Start** the add-on, then open **MathQuest** in the sidebar (or the "Open web UI" button).
+5. **Start** the add-on, then open **EulerQuest** in the sidebar (or the "Open web UI" button).
 
 ## Options
 
@@ -40,11 +40,11 @@ Everything persistent lives in the add-on's `/data`: `mathquest.db` (SQLite WAL)
 ## Notes
 
 - **Ingress vs. PWA:** the ingress URL (`/api/hassio_ingress/<token>/`) is perfect for the HA
-  app and the sidebar panel, but it is not a stable origin — installing MathQuest as a PWA
+  app and the sidebar panel, but it is not a stable origin — installing EulerQuest as a PWA
   ("Add to home screen") needs the direct port `8488` (the add-on publishes it by default):
   `http://<home-assistant-host>:8488/`. The service worker is disabled under ingress on purpose.
 - **Relays / federation** work the same as in the Docker image; set a relay in the Konto tab
   (admin only) or via the admin page if you want to connect friend servers.
-- The add-on only wraps the published image tag (`ghcr.io/kduchrow/mathquest:latest`) — bump
+- The add-on only wraps the published image tag (`ghcr.io/kduchrow/eulerquest:latest`) — bump
   `config.yaml` `version` to release a new add-on version; pin the image tag if you want
   reproducible builds.

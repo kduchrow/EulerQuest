@@ -264,7 +264,7 @@ def _post_json(url, payload, timeout=5):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
-    req.add_header("User-Agent", "MathQuest-ledger/1")
+    req.add_header("User-Agent", "EulerQuest-ledger/1")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 

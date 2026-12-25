@@ -1,8 +1,8 @@
-name: MathQuest
-version: "0.16.2"
-slug: mathquest
+name: EulerQuest
+version: "0.17.0"
+slug: eulerquest
 description: Gamified, self-hosted math trainer — daily units, XP, streak, federated highscore and the seed-grown Geometrium
-url: https://github.com/kduchrow/MathQuest
+url: https://github.com/kduchrow/EulerQuest
 arch:
   - amd64
   - aarch64
@@ -13,13 +13,13 @@ ingress: true
 ingress_port: 8488
 ingress_entry: /
 panel_icon: mdi:owl
-panel_title: MathQuest
+panel_title: EulerQuest
 ports:
   "8488/tcp": 8488
 ports_description:
   "8488/tcp": Web UI + API (direct access, needed for PWA install on phones)
 options:
-  node_name: MathQuest
+  node_name: EulerQuest
   node_url: ""
   admin_users: ""
   timezone: Europe/Berlin

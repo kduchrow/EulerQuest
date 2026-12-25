@@ -1,4 +1,4 @@
-# MathQuest 🦉
+# EulerQuest 🦉
 
 **Open-source, gamified math learning for every level — from primary school to PhD — decentralized, self-hosted and mutually verified.**
 
@@ -52,6 +52,26 @@ algo v3), animated from 1 to 200 seeds.
 ## Installing
 
 Step-by-step guides for every hosting option (Home Assistant add-on with the one-click button, Docker Compose, Unraid, plain Python, first user/admin, PWA, federation, backups, troubleshooting): **[docs/INSTALL.md](docs/INSTALL.md)**.
+
+## Name: EulerQuest (formerly MathQuest) — 0.17.0
+
+The project is now called **EulerQuest** (`eulerquest.de`) — Euler is the mascot everywhere in
+the app and "MathQuest" was already used by several unrelated apps. The rename follows a
+**hybrid** approach so running instances keep working without config changes:
+
+- **Public surface renamed:** UI titles/header, PWA manifest, README/docs, HA add-on
+  (`name: EulerQuest`, `slug: eulerquest`), Unraid template (`unraid/eulerquest.xml`, old
+  `mathquest.xml` stays as an alias), container/image names (`ghcr.io/kduchrow/eulerquest`),
+  MCP `serverInfo.name` = `eulerquest`, webhook signature header `X-EulerQuest-Signature`
+  (legacy `X-MathQuest-Signature` is still sent), User-Agent strings.
+- **Internals kept for compatibility:** API paths (`/api/v1/...`), SQLite schema, database file
+  `mathquest.db`, backup filenames `mathquest-*.db`, relay protocol, and the env-var prefix.
+- **Env vars:** `EULERQUEST_*` is the new spelling; the legacy `MATHQUEST_*` names still work.
+  `app/envcompat.py` mirrors `EULERQUEST_<X>` ↔ `MATHQUEST_<X>` at import time, so either spelling
+  configures the same setting (existing `.env`, Unraid and add-on configs stay valid).
+- **Old URLs** (`github.com/kduchrow/MathQuest`, GHCR `mathquest` tags) keep working via GitHub's
+  repository redirect and the previously published images; new releases publish to
+  `ghcr.io/kduchrow/eulerquest`.
 
 ## Three units per day
 
@@ -331,7 +351,7 @@ then be triggered via `POST /api/v1/admin/announce`.
 
 ## Chat delivery without a Matrix bot
 
-MathQuest needs **no** Matrix access at all. A cron job (e.g. Hermes cron,
+EulerQuest needs **no** Matrix access at all. A cron job (e.g. Hermes cron,
 `no_agent`) calls `POST /api/v1/bridge/tasks` with `X-Bridge-Key` at 08:00 and
 delivers the answer verbatim into the chat. Answers from chat go back through
 `POST /api/v1/bridge/answer`; `looks_like_answer()` filters out small talk
@@ -375,20 +395,20 @@ Every push to `main` builds the image via GitHub Actions
 (`.github/workflows/docker.yml`, tests first, then Buildx) and pushes it:
 
 ```
-ghcr.io/<owner>/mathquest:latest        # always the latest main
-ghcr.io/<owner>/mathquest:<short-sha>   # reproducible
-ghcr.io/<owner>/mathquest:v0.1.0        # tag push (optional)
+ghcr.io/<owner>/eulerquest:latest        # always the latest main
+ghcr.io/<owner>/eulerquest:<short-sha>   # reproducible
+ghcr.io/<owner>/eulerquest:v0.1.0        # tag push (optional)
 ```
 
-**Unraid (template):** `unraid/mathquest.xml` lives in the repo. In Unraid:
+**Unraid (template):** `unraid/eulerquest.xml` lives in the repo. In Unraid:
 Docker → Add Container → load template from URL
-(`https://raw.githubusercontent.com/<owner>/MathQuest/main/unraid/mathquest.xml`),
-or copy the file to `/boot/config/plugins/dockerMan/templates-user/my-MathQuest.xml`
+(`https://raw.githubusercontent.com/<owner>/EulerQuest/main/unraid/eulerquest.xml`),
+or copy the file to `/boot/config/plugins/dockerMan/templates-user/my-EulerQuest.xml`
 and pick “Add Container”. Key fields:
 
-- **Repository:** `ghcr.io/<owner>/mathquest:latest`
+- **Repository:** `ghcr.io/<owner>/eulerquest:latest`
 - **Port:** `8488` (web UI + API; a WebUI button appears in the Docker tab)
-- **Path:** `/data` → `/mnt/user/appdata/mathquest`
+- **Path:** `/data` → `/mnt/user/appdata/eulerquest`
 - **Variables:** `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL` (e.g.
   `https://math.example.com`), `PUID=99`/`PGID=100` (Unraid appdata ownership;
   the entrypoint chowns `/data` then drops privileges), `TZ=Europe/Berlin`,
@@ -400,7 +420,7 @@ and pick “Add Container”. Key fields:
 **Updates:** Docker tab → “Check for Updates” (digest comparison against
 `ghcr.io`). For automatic updates use the “Docker Auto-update” plugin or the
 community-apps auto-update with the same `:latest` repo. Removing the container
-loses nothing as long as `/data` points at `/mnt/user/appdata/mathquest`
+loses nothing as long as `/data` points at `/mnt/user/appdata/eulerquest`
 (SQLite `mathquest.db` incl. accounts, points, streak).
 
 **Migrating data** (e.g. from a test instance): stop the container first, copy
@@ -414,16 +434,16 @@ fetches tasks from a remote instance instead of `127.0.0.1`.
 
 ## Home Assistant add-on (ingress, 0.16.0)
 
-MathQuest ships as a Home Assistant add-on (`ha-addon/mathquest/`), so a household that runs HA
+EulerQuest ships as a Home Assistant add-on (`ha-addon/eulerquest/`), so a household that runs HA
 can host it with two clicks and reach it from the sidebar panel or the HA companion app.
 
-[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FMathQuest)
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FEulerQuest)
 
 One click adds this repository to your own Home Assistant instance. Or manually:
 
-1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories** → add `https://github.com/kduchrow/MathQuest`
-2. Install **MathQuest**, optionally set `node_name` / `node_url` / `admin_users` / `timezone`
-3. Start it and open **MathQuest** in the sidebar (or the "Open web UI" button)
+1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories** → add `https://github.com/kduchrow/EulerQuest`
+2. Install **EulerQuest**, optionally set `node_name` / `node_url` / `admin_users` / `timezone`
+3. Start it and open **EulerQuest** in the sidebar (or the "Open web UI" button)
 
 - **Ingress-first:** the add-on has `ingress: true` + `ingress_port: 8488`; HA proxies the app below
   `/api/hassio_ingress/<token>/`. The web UI therefore uses **relative URLs only** and the server
@@ -437,7 +457,7 @@ One click adds this repository to your own Home Assistant instance. Or manually:
   `/data/options.json` and exports `MATHQUEST_NODE_NAME`, `MATHQUEST_NODE_URL`,
   `MATHQUEST_ADMIN_USERS`, `TZ`/`MATHQUEST_TZ`, `MATHQUEST_BRIDGE_KEY`, `WOLFRAM_APP_ID`, then execs
   `/app/run.py`. Data (SQLite + backups) stays in the add-on's `/data`.
-- **Image:** the add-on `Dockerfile` is a thin wrapper: `FROM ghcr.io/kduchrow/mathquest:latest`
+- **Image:** the add-on `Dockerfile` is a thin wrapper: `FROM ghcr.io/kduchrow/eulerquest:latest`
   + `run.sh` as entrypoint (pin the tag if you want reproducible releases). The release workflow now builds `linux/amd64,linux/arm64` so the add-on
   runs on Raspberry Pi / HA Green / Yellow as well (`arch: [amd64, aarch64]`).
 - **PWA manifest** (`start_url`, `scope`, `id`, icons, shortcuts) uses relative paths too, so the same
@@ -445,7 +465,7 @@ One click adds this repository to your own Home Assistant instance. Or manually:
 
 ## MCP server & API keys (issue #1)
 
-MathQuest is an **MCP server** (Model Context Protocol, JSON-RPC 2.0,
+EulerQuest is an **MCP server** (Model Context Protocol, JSON-RPC 2.0,
 Streamable HTTP without streaming):
 
 - **Endpoint:** `POST https://<host>/mcp` (also `/api/v1/mcp`)
@@ -628,7 +648,7 @@ peers reject a receipt whose evidence does not match it.
 ### Outbound webhook (#13)
 
 Set `MATHQUEST_WEBHOOK_URL` (and optionally `MATHQUEST_WEBHOOK_SECRET` for an HMAC-SHA256
-`X-MathQuest-Signature` header). Events: `day_completed`, `mission_completed`,
+`X-EulerQuest-Signature` header). Events: `day_completed`, `mission_completed`,
 `streak_milestone` (7/30/100), `achievement`; payload `{event, username, points, streak, day,
 details}`. Delivery is asynchronous with 3 retries — a dead receiver never affects answering.
 
@@ -637,7 +657,7 @@ Point `MATHQUEST_WEBHOOK_URL` at a Home Assistant webhook trigger
 
 ```yaml
 automation:
-  - alias: "MathQuest day completed"
+  - alias: "EulerQuest day completed"
     trigger:
       - platform: webhook
         webhook_id: mathquest_events
@@ -707,7 +727,7 @@ store follows `container × min(devicePixelRatio, 3)` and is resized via `Resize
 strokes are stored **normalized (0–1)** together with the CSS pen width, so old stroke data (pixel
 coords in the former 1000×400 space) is detected on load (`abs > 1.5`) and migrated once.
 Undo removes the last stroke, Clear asks for confirmation. Settings live in the Konto tab
-(“✏️ Notizbrett”); the service worker cache name was bumped (`mathquest-shell-v5`).
+(“✏️ Notizbrett”); the service worker cache name was bumped (`eulerquest-shell-v14`).
 
 Known limit: `screen.orientation.lock("landscape")` is only honoured in the installed PWA/fullscreen
 context; in a normal mobile browser the hint simply tells the user to rotate. There is no eraser

@@ -22,7 +22,7 @@ class _Recorder(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         _Recorder.received.append({
             "body": body,
-            "signature": self.headers.get("X-MathQuest-Signature", ""),
+            "signature": self.headers.get("X-EulerQuest-Signature", ""),
             "path": self.path,
         })
         self.send_response(204)

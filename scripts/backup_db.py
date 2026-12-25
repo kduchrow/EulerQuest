@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a consistent SQLite snapshot (safe while MathQuest is running).
+"""Create a consistent SQLite snapshot (safe while EulerQuest is running).
 
 Usage: python3 scripts/backup_db.py [tag]
 Env: MATHQUEST_DB, MATHQUEST_BACKUP_DIR, MATHQUEST_BACKUP_KEEP (default 14)

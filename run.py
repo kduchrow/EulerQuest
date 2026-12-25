@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MathQuest entrypoint: HTTP server (+ optional Matrix bot + scheduler)."""
+"""EulerQuest entrypoint: HTTP server (+ optional Matrix bot + scheduler)."""
 import os
 import sys
 
