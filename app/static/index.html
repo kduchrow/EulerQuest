@@ -230,47 +230,6 @@
         <div id="friendMsg" class="muted" style="margin-top:8px"></div>
         <div id="friendsList" style="margin-top:6px"></div>
       </div>
-      <div class="card" id="relayCard">
-        <div class="lesson-title">🕸️ Relais &amp; Mesh</div>
-        <p class="muted" style="font-size:13px">Ohne öffentliche IP erreichbar sein: dieser Server hängt an einem Hauptrelais; Relais bilden ein Mesh und vermitteln Validierung, Freundschaften und Discovery.</p>
-        <div id="relayStatus" class="relay-status muted" style="font-size:13px">Lade…</div>
-        <div id="relayAdmin" class="hidden" style="margin-top:10px">
-          <label class="pref-toggle"><input type="checkbox" id="relayDiscoverable" onchange="saveRelayDiscoverable(this.checked)"> Im Verzeichnis sichtbar (discoverable)</label>
-          <label class="pref-toggle"><input type="checkbox" id="relayRequireSecret" onchange="saveRelayRequireSecret(this.checked)"> Privater Zugang: nur mit Secret erreichbar</label>
-          <div id="relaySecretBox" class="hidden" style="margin-top:8px">
-            <div class="muted" style="font-size:12px">Einladung (an Freund senden – Server bleibt im Verzeichnis versteckt, falls oben nicht sichtbar):</div>
-            <div class="row" style="align-items:center;gap:6px;margin-top:4px">
-              <input id="relayInviteUrl" type="text" readonly onclick="this.select()" style="flex:1 1 170px;min-width:0;font-size:12px">
-              <button class="ghost small" onclick="copyInvite()">Kopieren</button>
-              <button class="ghost small" onclick="rotateRelaySecret()">Neu</button>
-              <button class="ghost small" onclick="clearRelaySecret()">Entfernen</button>
-            </div>
-            <div id="relaySecretMsg" class="muted" style="font-size:12px;margin-top:4px"></div>
-          </div>
-          <div class="row" style="align-items:center;margin-top:10px">
-            <label class="muted" for="relayUrl" style="font-size:13px;min-width:110px">Hauptrelais</label>
-            <input id="relayUrl" type="text" placeholder="ws://relay.example.org:8501" autocomplete="off" style="flex:1 1 170px;min-width:0">
-            <button class="small" onclick="saveRelayUrl()">Wechseln</button>
-            <button class="ghost small" onclick="saveRelayUrl(true)" title="Relais-Verbindung ausschalten">Aus</button>
-          </div>
-          <div id="relayUrlMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
-          <div id="relayChoices" class="row" style="gap:6px;margin-top:8px"></div>
-        </div>
-        <div style="margin-top:12px">
-          <div class="row" style="align-items:center">
-            <label class="muted" for="relayQuery" style="font-size:13px;min-width:110px">Server finden</label>
-            <input id="relayQuery" type="text" placeholder="Name, ID oder Fähigkeit" autocomplete="off" onkeydown="if(event.key==='Enter')searchRelayDirectory()" style="flex:1 1 170px;min-width:0">
-            <button class="ghost small" onclick="searchRelayDirectory()">Suchen</button>
-          </div>
-          <div class="row" id="relayDirectRow" style="align-items:center;margin-top:8px">
-            <label class="muted" for="relayDirect" style="font-size:13px;min-width:110px">Per ID</label>
-            <input id="relayDirect" type="text" placeholder="Server-ID oder relay://&lt;id&gt;?secret=…" autocomplete="off" onkeydown="if(event.key==='Enter')connectByRelayId()" style="flex:1 1 170px;min-width:0">
-            <button class="ghost small" onclick="connectByRelayId()">Verbinden</button>
-          </div>
-          <div id="relayDirMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
-          <div id="relayDirList" style="margin-top:6px"></div>
-        </div>
-      </div>
     </section>
   </div>
   <footer>MathQuest PoC · API: <code>/api/v1/…</code> · Föderation: <code>/api/v1/federation/export</code></footer>
@@ -328,7 +287,6 @@ async function refreshAll() {
     $("app").classList.remove("hidden");
     render(me, daily);
     loadPrefs();
-    loadRelay();
     loadGrowth({ news: !GROWTH_BOOTED });
     GROWTH_BOOTED = true;
     loadFriends();
@@ -915,210 +873,6 @@ function wbClear() {
   wbPersist();
   wbRedraw();
   updateBoardToggle();
-}
-
-// ---------------------------------------------------------------- relay / mesh UI
-let RELAY = null;
-
-function isAdminUser() { return !!(STATE && STATE.me && STATE.me.user && STATE.me.user.is_admin); }
-
-async function loadRelay() {
-  const box = $("relayStatus");
-  if (!box) return;
-  try {
-    const d = await api("/relay");
-    RELAY = d.relay || {};
-  } catch (e) {
-    RELAY = RELAY || {}; RELAY.error = e.message;
-  }
-  renderRelayCard();
-  if (RELAY.enabled) searchRelayDirectory(true);
-}
-
-function renderRelayCard() {
-  const box = $("relayStatus");
-  if (!box) return;
-  const r = RELAY || {};
-  const bits = [];
-  if (!r.enabled) {
-    bits.push("Relais: <b>aus</b>");
-  } else if (r.connected) {
-    bits.push("✅ Verbunden mit Relais <b>" + escapeHtml(r.relay_id || "?") + "</b>");
-  } else {
-    bits.push("⚠️ Nicht verbunden" + (r.error ? " – " + escapeHtml(r.error) : ""));
-  }
-  if (r.url) bits.push("Hauptrelais: <code>" + escapeHtml(r.url) + "</code>" + (r.url_source === "config" ? " (Admin-Einstellung)" : " (ENV)"));
-  if (r.server_id) bits.push("Server-ID: <code>" + escapeHtml(r.server_id) + "</code>");
-  if (r.relays && r.relays.length) {
-    bits.push("Cluster: " + r.relays.length + " Relais (" + escapeHtml(r.relays.join(", ")) + "), max " + escapeHtml(String(r.max_hops != null ? r.max_hops : "?")) + " Hops");
-  }
-  bits.push(r.discoverable ? "Verzeichnis: <b>sichtbar</b>" : "Verzeichnis: <b>versteckt</b>");
-  box.innerHTML = bits.join("<br>");
-
-  const adm = $("relayAdmin");
-  if (adm) adm.classList.toggle("hidden", !isAdminUser());
-  const direct = $("relayDirectRow");
-  if (direct) direct.classList.toggle("hidden", !isAdminUser());
-  const chk = $("relayDiscoverable");
-  if (chk) chk.checked = !!r.discoverable;
-  const req = $("relayRequireSecret");
-  if (req) req.checked = !!r.require_secret;
-  const secBox = $("relaySecretBox");
-  if (secBox) secBox.classList.toggle("hidden", !(isAdminUser() && r.require_secret));
-  const inv = $("relayInviteUrl");
-  if (inv && document.activeElement !== inv) inv.value = r.invite_url || "";
-  const inp = $("relayUrl");
-  if (inp && document.activeElement !== inp) inp.value = r.url || "";
-  const choices = $("relayChoices");
-  if (choices) {
-    const cur = String(r.url || "").replace(/\/+$/, "");
-    const others = Object.entries(r.relay_urls || {}).filter(([, url]) => String(url).replace(/\/+$/, "") !== cur);
-    choices.innerHTML = others.length
-      ? '<span class="muted" style="font-size:12px;width:100%">Weitere Relais im Cluster (zum Wechseln anklicken):</span>' +
-        others.map(([rid, url]) =>
-          '<button class="ghost small" data-url="' + escapeHtml(url) + '" onclick="pickRelay(this.dataset.url)">' +
-          escapeHtml(rid) + " · " + escapeHtml(String(url).replace(/^wss?:\/\//, "")) + "</button>").join("")
-      : "";
-  }
-}
-
-function pickRelay(url) {
-  const inp = $("relayUrl");
-  if (inp) { inp.value = url; inp.focus(); }
-  const msg = $("relayUrlMsg");
-  if (msg) msg.textContent = "Übernommen – jetzt „Wechseln“ klicken.";
-}
-
-async function saveRelayUrl(clear) {
-  const inp = $("relayUrl");
-  const msg = $("relayUrlMsg");
-  const url = clear ? "" : ((inp && inp.value) || "").trim();
-  if (!clear && !url) { if (msg) msg.textContent = "Bitte eine ws://- oder wss://-URL eingeben."; return; }
-  if (msg) msg.textContent = "Speichere und verbinde…";
-  try {
-    const d = await api("/relay/config", { method: "POST", body: JSON.stringify({ url }) });
-    RELAY = d.relay || {};
-    if (msg) msg.textContent = clear ? "Relais-Verbindung ausgeschaltet." : "✓ Gespeichert – verbinde mit " + url;
-    renderRelayCard();
-    setTimeout(() => { loadRelay(); loadFriends(); }, 1500);
-  } catch (e) {
-    if (msg) msg.textContent = "Fehler: " + e.message;
-  }
-}
-
-async function saveRelayDiscoverable(value) {
-  const msg = $("relayUrlMsg");
-  try {
-    const d = await api("/relay/discoverable", { method: "POST", body: JSON.stringify({ discoverable: !!value }) });
-    RELAY = d.relay || RELAY;
-    if (msg) msg.textContent = value ? "✓ Im Verzeichnis sichtbar." : "✓ Aus dem Verzeichnis genommen.";
-    renderRelayCard();
-    searchRelayDirectory(true);
-  } catch (e) {
-    if (msg) msg.textContent = "Fehler: " + e.message;
-    renderRelayCard();
-  }
-}
-
-async function saveRelayRequireSecret(value) {
-  const msg = $("relaySecretMsg");
-  try {
-    const d = await api("/relay/require-secret", { method: "POST", body: JSON.stringify({ require: !!value }) });
-    RELAY = d.relay || RELAY;
-    if (msg) msg.textContent = value ? "✓ Secret-Schutz aktiv – Einladung unten teilen." : "✓ Secret-Schutz aus (Server per ID erreichbar).";
-    renderRelayCard();
-  } catch (e) {
-    if (msg) msg.textContent = "Fehler: " + e.message;
-    renderRelayCard();
-  }
-}
-
-async function rotateRelaySecret() {
-  const msg = $("relaySecretMsg");
-  try {
-    const d = await api("/relay/secret", { method: "POST", body: JSON.stringify({ action: "rotate" }) });
-    RELAY = d.relay || RELAY;
-    if (msg) msg.textContent = "✓ Neues Secret erzeugt – alte Einladung ist ungültig.";
-    renderRelayCard();
-  } catch (e) { if (msg) msg.textContent = "Fehler: " + e.message; }
-}
-
-async function clearRelaySecret() {
-  if (!window.confirm("Secret entfernen? Der Server ist dann per ID ohne Secret erreichbar.")) return;
-  const msg = $("relaySecretMsg");
-  try {
-    const d = await api("/relay/secret", { method: "POST", body: JSON.stringify({ action: "clear" }) });
-    RELAY = d.relay || RELAY;
-    if (msg) msg.textContent = "✓ Secret entfernt.";
-    renderRelayCard();
-  } catch (e) { if (msg) msg.textContent = "Fehler: " + e.message; }
-}
-
-function copyInvite() {
-  const inv = $("relayInviteUrl");
-  const msg = $("relaySecretMsg");
-  if (!inv || !inv.value) return;
-  const done = () => { if (msg) msg.textContent = "✓ Einladung kopiert."; };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(inv.value).then(done).catch(() => { inv.select(); document.execCommand("copy"); done(); });
-  } else { inv.select(); document.execCommand("copy"); done(); }
-}
-
-async function connectByRelayId() {
-  const inp = $("relayDirect");
-  const msg = $("relayDirMsg");
-  let raw = ((inp && inp.value) || "").trim();
-  if (!raw) { if (msg) msg.textContent = "Bitte Server-ID oder Einladung (relay://…) eingeben."; return; }
-  if (!raw.startsWith("relay://")) raw = "relay://" + raw;
-  const m = raw.match(/^relay:\/\/([A-Za-z0-9_-]{4,64})(\?secret=[A-Za-z0-9_-]{4,128})?$/);
-  if (!m) { if (msg) msg.textContent = "Ungültige Server-ID oder Einladung."; return; }
-  const sid = m[1];
-  let name = "Server " + sid.slice(0, 8);
-  try {
-    const entries = await api("/relay/directory");
-    const hit = (entries.entries || []).find(e => e.server_id === sid);
-    if (hit && hit.name) name = hit.name;
-  } catch (e) { /* directory optional */ }
-  try {
-    await api("/friends", { method: "POST", body: JSON.stringify({ name: name, url: raw }) });
-    if (msg) msg.textContent = "✓ " + name + " verbunden" + (m[2] ? " (mit Secret)." : ".");
-    if (inp) inp.value = "";
-    loadFriends();
-  } catch (e) { if (msg) msg.textContent = name + ": " + e.message; }
-}
-
-async function searchRelayDirectory(silent) {
-  const list = $("relayDirList");
-  const msg = $("relayDirMsg");
-  if (!list) return;
-  const q = ($("relayQuery") && $("relayQuery").value.trim()) || "";
-  try {
-    const d = await api("/relay/directory" + (q ? "?query=" + encodeURIComponent(q) : ""));
-    const entries = d.entries || [];
-    if (msg) msg.textContent = entries.length + (entries.length === 1 ? " Server gefunden" : " Server gefunden") + (q ? ' für „' + q + "“" : "");
-    list.innerHTML = entries.length
-      ? entries.map((e) =>
-          '<div class="relay-entry"><div><b>' + escapeHtml(e.name || e.server_id) + "</b>" +
-          '<span class="muted"> · <code>' + escapeHtml(e.server_id) + "</code> · Relais " + escapeHtml(e.relay || "?") +
-          ((e.caps && e.caps.length) ? " · " + escapeHtml(e.caps.join(", ")) : "") + "</span></div>" +
-          (isAdminUser() ? '<button class="small ghost" data-sid="' + escapeHtml(e.server_id) + '" data-name="' + escapeHtml(e.name || e.server_id) +
-          '" onclick="addRelayFriend(this.dataset.sid, this.dataset.name)">＋ Freund</button>' : "") + '</div>').join("")
-      : '<div class="muted" style="font-size:13px">' + (q ? "Keine Server gefunden." : "Keine sichtbaren Server im Cluster.") + "</div>";
-  } catch (e) {
-    if (!silent && msg) msg.textContent = "Suche nicht möglich: " + e.message;
-    if (!silent && list) list.innerHTML = "";
-  }
-}
-
-async function addRelayFriend(serverId, name) {
-  const msg = $("relayDirMsg");
-  try {
-    await api("/friends", { method: "POST", body: JSON.stringify({ name: name, url: "relay://" + serverId }) });
-    if (msg) msg.textContent = "✓ " + name + " als Freund hinzugefügt.";
-    loadFriends();
-  } catch (e) {
-    if (msg) msg.textContent = name + ": " + e.message;
-  }
 }
 
 // ---------------------------------------------------------------- growth / "Geometrium" (#50)
@@ -1709,7 +1463,7 @@ function showTab(name) {
   });
   if (name === "fortschritt") { loadLeaderboard(); loadValidators(); loadLedger(); loadExtras(); }
   if (name === "lernen") loadExtras();
-  if (name === "konto") { loadKeys(); loadFriends(); renderPrefsCard(); loadRelay(); }
+  if (name === "konto") { loadKeys(); loadFriends(); renderPrefsCard(); }
 }
 function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

@@ -1,5 +1,5 @@
 name: MathQuest
-version: "0.16.1"
+version: "0.16.2"
 slug: mathquest
 description: Gamified, self-hosted math trainer — daily units, XP, streak, federated highscore and the seed-grown Geometrium
 url: https://github.com/kduchrow/MathQuest

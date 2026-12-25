@@ -205,7 +205,7 @@ MCP API key `mqk_…`).
 
 **Public default relay: `wss://relay.eulerquest.de`** (hosted by the project, TLS via Let's Encrypt;
 the HA add-on defaults its `relay_url` option to it, elsewhere set `MATHQUEST_RELAY_URL=wss://relay.eulerquest.de`
-or use **Konto → Relais & Mesh** as admin). The prototype has no relay authentication yet — do not
+or use **Admin-Seite → Relais & Mesh**). The prototype has no relay authentication yet — do not
 route secrets through untrusted relays.
 
 Today every peer needs a publicly reachable URL. The relay cluster decouples
