@@ -10,11 +10,11 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, ledger, matrix_bot, mcp,
+from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, i18n, ledger, matrix_bot, mcp,
                mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.17.3"
+SERVER_VERSION = "0.18.0"
 
 
 class _RateLimiter:
@@ -224,6 +224,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(path[len("/static/"):])
             if path == "/api/v1/health":
                 return self._send(200, {"ok": True, "version": SERVER_VERSION})
+            if path == "/api/v1/i18n":
+                user = auth.user_from_credential(_bearer_token(self))
+                pref = prefs.get(user["id"]).get("language", "") if user else ""
+                header = self.headers.get("Accept-Language")
+                return self._send(200, {
+                    "default": i18n.DEFAULT,
+                    "languages": i18n.languages(),
+                    "detected": i18n.detect(header),
+                    "lang": i18n.resolve(pref, header),
+                })
+            if path.startswith("/api/v1/i18n/"):
+                code = path[len("/api/v1/i18n/"):]
+                if not i18n.is_supported(code):
+                    return self._send(404, {"error": "Unknown language"})
+                return self._send(200, {
+                    "lang": code,
+                    "base": i18n.base(code),
+                    "simple": i18n.is_simple(code),
+                    "fallback": i18n.fallback_chain(code),
+                    "version": SERVER_VERSION,
+                    "hash": i18n.pack_hash(code),
+                    "strings": i18n.strings(code),
+                }, extra_headers={"Cache-Control": "public, max-age=300"})
             if path == "/api/v1/node":
                 return self._send(200, {
                     "id": db.get_meta("node_id"),

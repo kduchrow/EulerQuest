@@ -17,16 +17,16 @@
 </head>
 <body>
 <div class="wrap">
-  <div id="offlineBanner" class="card hidden" style="border-color: var(--warn); padding: 10px 14px">📴 Offline – Antworten werden gesendet, sobald wieder Verbindung besteht.</div>
+  <div id="offlineBanner" class="card hidden" style="border-color: var(--warn); padding: 10px 14px"><span data-i18n="offline.banner">📴 Offline – Antworten werden gesendet, sobald wieder Verbindung besteht.</span></div>
   <div id="installCard" class="card hidden" style="padding: 12px 16px">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <img src="static/icon-192.png" alt="" width="44" height="44" style="border-radius:10px">
       <div style="flex:1 1 220px">
-        <b>EulerQuest als App</b>
-        <div class="muted" id="installText" style="font-size:13px">Installiere die Seite auf dem Home-Bildschirm – ohne Browser-Leiste, mit eigenem Icon.</div>
+        <b data-i18n="install.title">EulerQuest als App</b>
+        <div class="muted" id="installText" style="font-size:13px" data-i18n="install.text">Installiere die Seite auf dem Home-Bildschirm – ohne Browser-Leiste, mit eigenem Icon.</div>
       </div>
-      <button class="small hidden" id="installBtn" onclick="doInstall()">Installieren</button>
-      <button class="ghost small" onclick="dismissInstall()">Später</button>
+      <button class="small hidden" id="installBtn" onclick="doInstall()" data-i18n="install.button">Installieren</button>
+      <button class="ghost small" onclick="dismissInstall()" data-i18n="install.later">Später</button>
     </div>
   </div>
   <header>
@@ -84,19 +84,19 @@
     </svg>
     <div>
       <h1>EulerQuest</h1>
-      <div class="sub" id="nodesub">3 Einheiten am Tag · Punkte · Streak · Highscore</div>
+      <div class="sub" id="nodesub" data-i18n="header.sub">3 Einheiten am Tag · Punkte · Streak · Highscore</div>
     </div>
   </header>
 
   <!-- LOGIN -->
   <div class="card" id="loginCard">
-    <div class="lesson-title">Willkommen. Euler wartet.</div>
-    <p class="muted">Ein Account hier auf diesem Server. Deine Punkte bleiben bei dir – Freunde kannst du später hinzufügen.</p>
+    <div class="lesson-title" data-i18n="login.title">Willkommen. Euler wartet.</div>
+    <p class="muted" data-i18n="login.text">Ein Account hier auf diesem Server. Deine Punkte bleiben bei dir – Freunde kannst du später hinzufügen.</p>
     <div class="row" style="align-items:center">
-      <input id="username" type="text" placeholder="Benutzername" autocomplete="username">
-      <input id="password" type="password" placeholder="Passwort" autocomplete="current-password">
-      <button onclick="doAuth(false)">Einloggen</button>
-      <button class="ghost" onclick="doAuth(true)">Registrieren</button>
+      <input id="username" type="text" placeholder="Benutzername" autocomplete="username" data-i18n-placeholder="login.username">
+      <input id="password" type="password" placeholder="Passwort" autocomplete="current-password" data-i18n-placeholder="login.password">
+      <button onclick="doAuth(false)" data-i18n="login.submit">Einloggen</button>
+      <button class="ghost" onclick="doAuth(true)" data-i18n="login.register">Registrieren</button>
     </div>
     <div id="loginMsg" class="bad" style="margin-top:10px"></div>
   </div>
@@ -104,24 +104,24 @@
   <!-- APP -->
   <div id="app" class="hidden">
     <div class="row" style="margin-bottom:12px">
-      <div class="stat"><span>Punkte</span><b id="sPoints">0</b></div>
-      <div class="stat"><span>Streak</span><b id="sStreak">0 🔥</b></div>
-      <div class="stat"><span>Quote</span><b id="sAccuracy">–</b></div>
-      <div class="stat"><span>Level</span><b id="sLevels">–</b></div>
-      <div class="stat"><span>Bestätigt</span><b id="sConfirmed">–</b></div>
-      <div class="stat stat-growth" onclick="openGrowth()" title="Dein Geometrium – Tag &amp; bestätigte Validierungen lassen es wachsen">
-        <span>Geometrium</span><div id="growthIcon" class="growth-icon"></div>
+      <div class="stat"><span data-i18n="stats.points">Punkte</span><b id="sPoints">0</b></div>
+      <div class="stat"><span data-i18n="stats.streak">Streak</span><b id="sStreak">0 🔥</b></div>
+      <div class="stat"><span data-i18n="stats.accuracy">Quote</span><b id="sAccuracy">–</b></div>
+      <div class="stat"><span data-i18n="stats.level">Level</span><b id="sLevels">–</b></div>
+      <div class="stat"><span data-i18n="stats.confirmed">Bestätigt</span><b id="sConfirmed">–</b></div>
+      <div class="stat stat-growth" onclick="openGrowth()" data-i18n-title="stats.geometrium_title" title="Dein Geometrium – Tag &amp; bestätigte Validierungen lassen es wachsen">
+        <span data-i18n="stats.geometrium">Geometrium</span><div id="growthIcon" class="growth-icon"></div>
       </div>
     </div>
 
-    <div class="bubble" id="eulerBubble">Euler: „Bereit für heute?“</div>
+    <div class="bubble" id="eulerBubble" data-i18n="bubble.ready">Euler: „Bereit für heute?“</div>
 
     <nav class="tabs mainnav" id="mainNav">
-      <button class="ghost small active" id="navUeben" onclick="showTab('ueben')">✏️ Üben</button>
-      <button class="ghost small" id="navFortschritt" onclick="showTab('fortschritt')">📊 Fortschritt</button>
-      <button class="ghost small" id="navLernen" onclick="showTab('lernen')">📚 Lernen</button>
-      <button class="ghost small" id="navKonto" onclick="showTab('konto')">👤 Konto</button>
-      <a class="ghost small hidden" id="adminLink" href="static/admin.html">🛠 Admin</a>
+      <button class="ghost small active" id="navUeben" onclick="showTab('ueben')" data-i18n="nav.practice">✏️ Üben</button>
+      <button class="ghost small" id="navFortschritt" onclick="showTab('fortschritt')" data-i18n="nav.progress">📊 Fortschritt</button>
+      <button class="ghost small" id="navLernen" onclick="showTab('lernen')" data-i18n="nav.learn">📚 Lernen</button>
+      <button class="ghost small" id="navKonto" onclick="showTab('konto')" data-i18n="nav.account">👤 Konto</button>
+      <a class="ghost small hidden" id="adminLink" href="static/admin.html" data-i18n="nav.admin">🛠 Admin</a>
     </nav>
 
     <section class="tabpane active" id="tabUeben">
@@ -179,6 +179,14 @@
     </section>
 
     <section class="tabpane" id="tabKonto">
+      <div class="card" id="langCard">
+        <div class="lesson-title" data-i18n="lang.title">🌐 Sprache</div>
+        <p class="muted" style="font-size:13px" data-i18n="lang.hint">Sprache der Oberfläche. Die Sprachpakete werden bei Bedarf geladen.</p>
+        <div class="row" style="align-items:center">
+          <select id="prefLang" onchange="setLanguage(this.value)"></select>
+        </div>
+        <div id="langMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      </div>
       <div class="card">
         <div class="lesson-title">🔑 MCP &amp; API-Keys</div>
         <p class="muted" style="font-size:13px">Für KI-Agenten (Model Context Protocol). Endpunkt: <code>/mcp</code> – Key nur einmal sichtbar, jederzeit widerrufbar.</p>
@@ -232,7 +240,7 @@
       </div>
     </section>
   </div>
-  <footer>EulerQuest PoC · API: <code>/api/v1/…</code> · Föderation: <code>/api/v1/federation/export</code></footer>
+  <footer data-i18n="footer.text">EulerQuest PoC · API: /api/v1/… · Föderation: /api/v1/federation/export</footer>
 </div>
 
 <script>
@@ -242,6 +250,82 @@ let STATE = null;
 let LB_SCOPE = "global";
 
 function $(id) { return document.getElementById(id); }
+
+// ---------------------------------------------------------------- i18n (lazy language packs)
+const I18N_KEY = "mq_lang";
+let I18N = { lang: "de", strings: {}, languages: [], default: "de", ready: false };
+
+function t(key, fallback) {
+  const val = I18N.strings && I18N.strings[key];
+  if (typeof val === "string" && val) return val;
+  return fallback !== undefined ? fallback : key;
+}
+
+function applyI18n() {
+  if (I18N.ready) document.documentElement.lang = I18N.lang;
+  if (I18N.strings["app.title"]) document.title = I18N.strings["app.title"];
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const val = I18N.strings[el.getAttribute("data-i18n")];
+    if (typeof val === "string" && val) el.textContent = val;
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const val = I18N.strings[el.getAttribute("data-i18n-placeholder")];
+    if (typeof val === "string" && val) el.setAttribute("placeholder", val);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const val = I18N.strings[el.getAttribute("data-i18n-title")];
+    if (typeof val === "string" && val) el.setAttribute("title", val);
+  });
+  const sel = $("prefLang");
+  if (sel && I18N.languages.length) {
+    sel.innerHTML = "";
+    I18N.languages.forEach((lang) => {
+      const opt = document.createElement("option");
+      opt.value = lang.code;
+      opt.textContent = lang.native_name || lang.name || lang.code;
+      sel.appendChild(opt);
+    });
+    sel.value = I18N.lang;
+  }
+}
+
+async function loadLangPack(code) {
+  const res = await fetch(API + "/i18n/" + encodeURIComponent(code));
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+
+async function setLanguage(code, opts) {
+  opts = opts || {};
+  const msg = $("langMsg");
+  try {
+    const meta = await loadLangPack(code);
+    I18N.lang = meta.lang;
+    I18N.strings = meta.strings || {};
+    I18N.ready = true;
+    try { localStorage.setItem(I18N_KEY, I18N.lang); } catch (e) {}
+    applyI18n();
+    if (msg) msg.textContent = opts.quiet ? "" : t("lang.saved");
+    if (!opts.fromServer && TOKEN) {
+      try { await savePrefs({ language: I18N.lang }); } catch (e) {}
+    }
+  } catch (e) {
+    if (msg) msg.textContent = "Sprachpaket konnte nicht geladen werden: " + e.message;
+  }
+}
+
+async function initI18n() {
+  try {
+    const res = await fetch(API + "/i18n");
+    const info = await res.json();
+    I18N.languages = info.languages || [];
+    I18N.default = info.default || "de";
+    let stored = "";
+    try { stored = localStorage.getItem(I18N_KEY) || ""; } catch (e) {}
+    const wanted = stored || (PREFS && PREFS.language) || info.lang || I18N.default;
+    await setLanguage(wanted, { fromServer: true, quiet: true });
+  } catch (e) { /* keep the built-in German strings */ }
+}
 
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json" };
@@ -458,14 +542,16 @@ async function openExtra() {
 }
 
 // ---------------------------------------------------------------- prefs (Notizbrett)
-const PREF_DEFAULTS = { whiteboard: { mode: "auto", pen_width: 4, grid: true, palm: true, landscape_hint: true } };
+const PREF_DEFAULTS = { language: "", whiteboard: { mode: "auto", pen_width: 4, grid: true, palm: true, landscape_hint: true } };
 let PREF_MSG = "";
 
 function clonePrefs() { return JSON.parse(JSON.stringify(PREF_DEFAULTS)); }
 function mergePrefs(src) {
   const out = clonePrefs();
   if (src && typeof src === "object") {
+    if (typeof src.language === "string") out.language = src.language;
     Object.keys(out).forEach((sec) => {
+      if (sec === "language") return;
       if (src[sec] && typeof src[sec] === "object") {
         Object.keys(out[sec]).forEach((k) => { if (k in src[sec]) out[sec][k] = src[sec][k]; });
       }
@@ -487,12 +573,17 @@ async function loadPrefs() {
       saveCachedPrefs();
       renderPrefsCard();
       applyBoardPrefs();
+      if (PREFS.language && PREFS.language !== I18N.lang) {
+        setLanguage(PREFS.language, { fromServer: true, quiet: true });
+      }
     }
   } catch (e) { /* offline: cached prefs stay */ }
 }
 
 async function savePrefs(patch) {
-  PREFS = mergePrefs({ whiteboard: Object.assign({}, PREFS.whiteboard, (patch.whiteboard || {})) });
+  const nextWb = Object.assign({}, PREFS.whiteboard, (patch.whiteboard || {}));
+  const nextLang = (patch.language !== undefined) ? patch.language : (PREFS.language || "");
+  PREFS = mergePrefs({ whiteboard: nextWb, language: nextLang });
   saveCachedPrefs();
   renderPrefsCard();
   applyBoardPrefs();
@@ -509,6 +600,7 @@ async function savePrefs(patch) {
 
 function renderPrefsCard() {
   const wb = PREFS.whiteboard || {};
+  if ($("prefLang")) $("prefLang").value = PREFS.language || I18N.lang;
   if ($("prefWbMode")) $("prefWbMode").value = wb.mode;
   if ($("prefWbPen")) $("prefWbPen").value = String(wb.pen_width);
   if ($("prefWbGrid")) $("prefWbGrid").checked = !!wb.grid;
@@ -1608,7 +1700,7 @@ async function revokeKey(id) {
 }
 
 api("/node").then((n) => {
-  $("nodesub").textContent = "Server: " + n.name + " · 3 Einheiten am Tag · Punkte · Streak · Highscore";
+  $("nodesub").textContent = "Server: " + n.name + " · " + t("header.sub", "3 Einheiten am Tag · Punkte · Streak · Highscore");
 }).catch(() => {});
 
 
@@ -1828,6 +1920,7 @@ if (!MQ_INGRESS && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
+initI18n();
 if (TOKEN) refreshAll();
 renderBlitz();
 </script>

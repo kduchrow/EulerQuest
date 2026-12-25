@@ -1,4 +1,4 @@
-"""Per-user UI preferences (whiteboard settings, ...).
+"""Per-user UI preferences (language, whiteboard settings, ...).
 
 Stored as one JSON blob per user in ``user_prefs``. Every write is validated
 against a whitelist: unknown sections/keys and wrong types raise ValueError
@@ -8,7 +8,7 @@ sane default for existing accounts.
 """
 import json
 
-from . import db
+from . import db, i18n
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_prefs (
@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS user_prefs (
 """
 
 DEFAULTS = {
+    "language": "",          # "" = auto (browser language / instance default); else a locale code
     "whiteboard": {
         "mode": "auto",          # auto | fullscreen | inline
         "pen_width": 4,          # CSS px, 1..12
@@ -76,7 +77,11 @@ def validate_patch(patch):
         raise ValueError("Einstellungen zu groß")
     out = {}
     for section, value in patch.items():
-        if section == "whiteboard":
+        if section == "language":
+            if not isinstance(value, str) or (value != "" and not i18n.is_supported(value)):
+                raise ValueError("Unbekannte Sprache: %r" % (value,))
+            out[section] = value
+        elif section == "whiteboard":
             out[section] = _validate_whiteboard(value)
         else:
             raise ValueError("Unbekannter Bereich: %s" % section)
@@ -94,10 +99,13 @@ def get(user_id):
         if isinstance(stored, dict):
             for section, section_defaults in prefs.items():
                 val = stored.get(section)
-                if isinstance(val, dict):
-                    for key in section_defaults:
-                        if key in val:
-                            section_defaults[key] = val[key]
+                if isinstance(section_defaults, dict):
+                    if isinstance(val, dict):
+                        for key in section_defaults:
+                            if key in val:
+                                section_defaults[key] = val[key]
+                elif isinstance(val, str) and (val == "" or i18n.is_supported(val)):
+                    prefs[section] = val
     return prefs
 
 
@@ -105,7 +113,10 @@ def update(user_id, patch):
     clean = validate_patch(patch)
     cur = get(user_id)
     for section, values in clean.items():
-        cur[section].update(values)
+        if isinstance(cur.get(section), dict) and isinstance(values, dict):
+            cur[section].update(values)
+        else:
+            cur[section] = values
     db.execute(
         "INSERT INTO user_prefs(user_id, data, updated_at) VALUES(?,?,?) "
         "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",

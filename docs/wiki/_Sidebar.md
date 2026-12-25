@@ -15,3 +15,4 @@
 - [Geometrium](geometrium.md)
 - [Roadmap & limits](roadmap.md)
 - [Name history](name-history.md)
+- [Translations](translations.md)
