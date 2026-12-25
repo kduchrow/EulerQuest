@@ -44,6 +44,7 @@ class HaAddonTests(unittest.TestCase):
         env = cfg["environment"]
         self.assertEqual(env["MATHQUEST_DB"], "/data/mathquest.db")
         self.assertEqual(env["MATHQUEST_DATA_DIR"], "/data")
+        self.assertEqual(cfg["options"]["relay_url"], "wss://relay.eulerquest.de")
 
     def test_dockerfile_wraps_the_published_image(self):
         text = self._read("Dockerfile")
@@ -106,7 +107,8 @@ class HaAddonTests(unittest.TestCase):
         with open(os.path.join(ROOT, "docs", "INSTALL.md"), encoding="utf-8") as fh:
             install = fh.read()
         for needle in ("Home Assistant add-on", "Docker Compose", "Unraid", "Plain Python",
-                       "Backups and updates", "Troubleshooting", "relay_url", "Add to home screen"):
+                       "Backups and updates", "Troubleshooting", "relay_url", "Add to home screen",
+                       "wss://relay.eulerquest.de", "public default relay"):
             self.assertIn(needle, install)
 
     def test_ci_builds_arm64_too(self):

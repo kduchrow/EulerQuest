@@ -1,5 +1,5 @@
 name: MathQuest
-version: "0.16.0"
+version: "0.16.1"
 slug: mathquest
 description: Gamified, self-hosted math trainer — daily units, XP, streak, federated highscore and the seed-grown Geometrium
 url: https://github.com/kduchrow/MathQuest
@@ -25,7 +25,7 @@ options:
   timezone: Europe/Berlin
   bridge_key: ""
   wolfram_app_id: ""
-  relay_url: ""
+  relay_url: wss://relay.eulerquest.de
 schema:
   node_name: str
   node_url: url?
