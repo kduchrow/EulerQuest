@@ -90,6 +90,19 @@ with full coverage instead of inventing pseudo-language codes. Suggested compone
 Weblate edits create normal commits/PRs; our tests (`tests/test_i18n.py`, coverage script) stay the
 gate. Because the wiki is generated from `docs/wiki/`, this page is mirrored to the GitHub wiki as well.
 
+## Self-hosted Weblate for EulerQuest
+
+The project's Weblate instance is self-hosted on the Unraid box (Weblate + PostgreSQL + Valkey via
+Docker Compose) and published at <https://translate.eulerquest.de> through Nginx Proxy Manager on the
+VPS (`translate.eulerquest.de` → `172.16.10.10:8090`).
+
+- Stack + step-by-step setup: [`deploy/weblate/`](https://github.com/kduchrow/EulerQuest/tree/main/deploy/weblate)
+  (`docker-compose.yml`, `environment.example`, `README.md`).
+- Component settings: Git `https://github.com/kduchrow/EulerQuest.git`, branch `main`, file mask
+  `app/locales/*.json`, JSON file format (monolingual), source language `de`.
+- Translations are pushed to a branch / pull request and validated by the same CI gate
+  (`tests/test_i18n.py`, `scripts/i18n_coverage.py`).
+
 ## Status
 
 Phase 1 (this change): shell — login, header, stats, navigation, install/offline hints, footer and the
