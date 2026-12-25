@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, le
                mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.17.2"
+SERVER_VERSION = "0.17.3"
 
 
 class _RateLimiter:

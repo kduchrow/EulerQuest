@@ -1,5 +1,8 @@
 # EulerQuest wiki
 
+> This wiki is generated automatically from [`docs/wiki/`](https://github.com/kduchrow/EulerQuest/tree/main/docs/wiki)
+> in the main repository — please edit there, not in the wiki UI.
+
 Deep-dive documentation for EulerQuest. Start with the [repository README](../../README.md)
 and [docs/INSTALL.md](../INSTALL.md); these pages cover the details.
 

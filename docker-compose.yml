@@ -1,7 +1,7 @@
 services:
   eulerquest:
     build: .
-    image: eulerquest:0.17.2
+    image: eulerquest:0.17.3
     container_name: eulerquest
     restart: unless-stopped
     ports:
