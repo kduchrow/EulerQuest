@@ -8,8 +8,8 @@ ENV PYTHONUNBUFFERED=1 \
     PUID=1000 \
     PGID=1000
 
-LABEL org.opencontainers.image.source="https://github.com/kduchrow/MathQuest" \
-      org.opencontainers.image.title="MathQuest" \
+LABEL org.opencontainers.image.source="https://github.com/kduchrow/EulerQuest" \
+      org.opencontainers.image.title="EulerQuest" \
       org.opencontainers.image.description="Gamified math trainer - 3 daily units, points, streak, federated leaderboard" \
       org.opencontainers.image.licenses="MIT"
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""MathQuest relay prototype — a cluster of WebSocket relays for NAT-free federation.
+"""EulerQuest relay prototype — a cluster of WebSocket relays for NAT-free federation.
 
 This is an experiment/prototype (see README "Relay cluster & discovery"), not yet wired
-into the MathQuest app. It shows the wire protocol and the cluster behaviour:
+into the EulerQuest app. It shows the wire protocol and the cluster behaviour:
 
-* Endpoint servers (MathQuest instances behind CGNAT/DS-Lite) dial OUT to exactly one relay
+* Endpoint servers (EulerQuest instances behind CGNAT/DS-Lite) dial OUT to exactly one relay
   with WebSocket and register an opaque ``server_id`` (+ name, caps, discoverable flag).
   No inbound port, no public IP, no hostname.
 * The relay keeps a directory. Servers with ``discoverable: true`` are listed; the admin
@@ -17,7 +17,7 @@ into the MathQuest app. It shows the wire protocol and the cluster behaviour:
   cannot loop forever.
 
 Transport: WebSocket (JSON text frames). Requires the ``websockets`` package
-(``pip install websockets``) — the stdlib-only rule applies to the MathQuest app itself;
+(``pip install websockets``) — the stdlib-only rule applies to the EulerQuest app itself;
 the relay is its own service (and a candidate for the later microservice split).
 
 Run:  python3 relay/relay.py --id r1 --port 8501 --peer ws://127.0.0.1:8502 ...
@@ -589,7 +589,7 @@ async def _main(args):
 
 
 def main():
-    p = argparse.ArgumentParser(description="MathQuest relay prototype")
+    p = argparse.ArgumentParser(description="EulerQuest relay prototype")
     p.add_argument("--id", required=True, help="relay id, e.g. r1")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=0)

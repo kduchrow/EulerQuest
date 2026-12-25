@@ -1,6 +1,6 @@
 #!/bin/sh
 # Home Assistant add-on entrypoint: translate /data/options.json into MATHQUEST_* env vars
-# and start the MathQuest server from the prebuilt image.
+# and start the EulerQuest server from the prebuilt image.
 set -eu
 
 export MATHQUEST_PORT="${MATHQUEST_PORT:-8488}"

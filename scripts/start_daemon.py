@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start MathQuest detached (survives the shell/session)."""
+"""Start EulerQuest detached (survives the shell/session)."""
 import os
 import subprocess
 import sys

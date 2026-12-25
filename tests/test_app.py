@@ -180,7 +180,7 @@ class ApiTests(unittest.TestCase):
     def test_index_html(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
             html = resp.read().decode()
-        self.assertIn("MathQuest", html)
+        self.assertIn("EulerQuest", html)
         self.assertIn("Euler", html)
 
     def test_security_headers_present(self):
@@ -411,7 +411,7 @@ class McpKeyTests(unittest.TestCase):
         status, init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                           "clientInfo": {"name": "test", "version": "1"}})
         self.assertEqual(status, 200, init)
-        self.assertEqual(init["result"]["serverInfo"]["name"], "mathquest")
+        self.assertEqual(init["result"]["serverInfo"]["name"], "eulerquest")
         self.assertIn("tools", init["result"]["capabilities"])
         status, tools = rpc("tools/list")
         names = {t["name"] for t in tools["result"]["tools"]}

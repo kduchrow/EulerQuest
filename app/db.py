@@ -1,4 +1,4 @@
-"""SQLite layer for MathQuest (stdlib only, per-thread connections)."""
+"""SQLite layer for EulerQuest (stdlib only, per-thread connections)."""
 import os
 import sqlite3
 import threading

@@ -1,4 +1,4 @@
-"""Optional relay-cluster client for MathQuest (issue #42).
+"""Optional relay-cluster client for EulerQuest (issue #42).
 
 If ``MATHQUEST_RELAY_URL`` is set (and ``MATHQUEST_RELAY_ENABLED`` != "0"), a
 background thread keeps one outbound WebSocket to that relay and registers this
@@ -213,7 +213,7 @@ class _Client:
                     await ws.send(json.dumps({
                         "type": "register",
                         "server_id": db.get_meta("node_id"),
-                        "name": db.get_meta("node_name") or "mathquest",
+                        "name": db.get_meta("node_name") or "eulerquest",
                         "caps": ["validator"],
                         "discoverable": discoverable(),
                     }))

@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>EulerQuest</Name>
+  <Repository>ghcr.io/kduchrow/eulerquest:latest</Repository>
+  <Registry>https://ghcr.io/</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/kduchrow/EulerQuest/issues</Support>
+  <Project>https://github.com/kduchrow/EulerQuest</Project>
+  <Overview>EulerQuest – gamified math trainer. Three units every day: warm-up (mental arithmetic), equation (solve for x) and a challenge above your level with an explanation. Points, streak, highscore; decentralized via friend servers. API-first; web UI and API on port 8488.</Overview>
+  <Category>GameServer: Tools:</Category>
+  <Icon>https://raw.githubusercontent.com/kduchrow/EulerQuest/main/app/static/euler.svg</Icon>
+  <WebUI>http://[IP]:[PORT:8488]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/kduchrow/EulerQuest/main/unraid/eulerquest.xml</TemplateURL>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled>0</DateInstalled>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Web UI / API port" Target="8488" Default="8488" Mode="tcp" Description="HTTP port of the web UI and JSON API" Type="Port" Display="always" Required="true" Mask="false">8488</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/eulerquest" Mode="rw" Description="Holds the SQLite database mathquest.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/eulerquest</Config>
+  <Config Name="Node name" Target="MATHQUEST_NODE_NAME" Default="My EulerQuest Server" Mode="" Description="Name of this server in the highscore/federation" Type="Variable" Display="always" Required="true" Mask="false">My EulerQuest Server</Config>
+  <Config Name="Node URL" Target="MATHQUEST_NODE_URL" Default="https://math.example.com" Mode="" Description="Public URL as shown in friend lists" Type="Variable" Display="always" Required="false" Mask="false">https://math.example.com</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID (Unraid: 99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Timezone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Day rollover for tasks and streak" Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+  <Config Name="Wolfram|Alpha App ID" Target="WOLFRAM_APP_ID" Default="" Mode="" Description="Optional: cross-check line in the challenge explanation" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Bridge key" Target="MATHQUEST_BRIDGE_KEY" Default="" Mode="" Description="Shared secret for the cron chat bridge (X-Bridge-Key); empty = bridge off" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Bridge user" Target="MATHQUEST_BRIDGE_USER" Default="player" Mode="" Description="Account used by the chat bridge" Type="Variable" Display="always" Required="false" Mask="false">player</Config>
+  <Config Name="Backup keep" Target="MATHQUEST_BACKUP_KEEP" Default="14" Mode="" Description="Daily SQLite snapshots to keep in /data/backups" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Admin users (MCP)" Target="MATHQUEST_ADMIN_USERS" Default="" Mode="" Description="Comma-separated usernames allowed to use MCP admin tools (user cleanup)" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Admin key" Target="MATHQUEST_ADMIN_KEY" Default="" Mode="" Description="Optional: guard for POST /api/v1/admin/announce" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Matrix bot (optional)" Target="MATHQUEST_MATRIX_ENABLED" Default="0" Mode="" Description="1 enables the built-in Matrix bot (also needs token/password)" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+</Container>

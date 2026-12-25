@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, le
                mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.16.2"
+SERVER_VERSION = "0.17.0"
 
 
 class _RateLimiter:
@@ -124,7 +124,7 @@ def _user_from_request(handler):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "MathQuest/" + SERVER_VERSION
+    server_version = "EulerQuest/" + SERVER_VERSION
     # Sockets with a half-sent body (Content-Length larger than what arrives) would
     # otherwise block their worker thread forever. StreamRequestHandler applies this
     # timeout to the connection; BaseHTTPRequestHandler closes it on socket.timeout.
@@ -688,5 +688,5 @@ def serve(port=None):
     ops.start_auto_backup()
     ledger.start_retry_loop()
     httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"MathQuest {SERVER_VERSION} läuft auf http://0.0.0.0:{port}")
+    print(f"EulerQuest {SERVER_VERSION} läuft auf http://0.0.0.0:{port}")
     httpd.serve_forever()

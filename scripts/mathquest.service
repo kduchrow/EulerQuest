@@ -1,5 +1,5 @@
 [Unit]
-Description=MathQuest (Mathe-Trainer, 3 Einheiten/Tag)
+Description=EulerQuest (Mathe-Trainer, 3 Einheiten/Tag)
 After=network.target
 
 [Service]

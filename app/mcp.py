@@ -1,4 +1,4 @@
-"""Model Context Protocol server for MathQuest (issue #1).
+"""Model Context Protocol server for EulerQuest (issue #1).
 
 Transport: MCP "Streamable HTTP" without streaming — a POST with a JSON-RPC
 2.0 body to /mcp, answered with application/json. Works with any MCP client
@@ -13,7 +13,7 @@ import json
 from . import admin, chat, db, engine
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "mathquest", "version": "0.2.0"}
+SERVER_INFO = {"name": "eulerquest", "version": "0.2.0"}
 
 TOOLS = [
     {
@@ -65,7 +65,7 @@ TOOLS = [
     },
     {
         "name": "help",
-        "description": "Chat-Befehle und Kurzbeschreibung von MathQuest.",
+        "description": "Chat-Befehle und Kurzbeschreibung von EulerQuest.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 ]
@@ -205,7 +205,7 @@ def handle(user, request):
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": SERVER_INFO,
-            "instructions": ("MathQuest: 3 Mathe-Einheiten pro Tag, Punkte/Streak. "
+            "instructions": ("EulerQuest: 3 Mathe-Einheiten pro Tag, Punkte/Streak. "
                              "Starte mit get_daily, dann submit_answer."),
         })
     if method == "ping":

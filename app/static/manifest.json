@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "MathQuest – 3 Einheiten am Tag",
-  "short_name": "MathQuest",
+  "name": "EulerQuest – 3 Einheiten am Tag",
+  "short_name": "EulerQuest",
   "description": "Gamified math trainer: 3 units a day, points, streak, federated highscore.",
   "lang": "de",
   "dir": "ltr",
