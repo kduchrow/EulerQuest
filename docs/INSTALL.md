@@ -38,8 +38,9 @@ Without the button: **Settings → Add-ons → Add-on Store → ⋮ → Reposito
 - `timezone` — timezone for day rollover and streak (default `Europe/Berlin`)
 - `bridge_key` — optional shared key for the chat-bridge endpoints (`/api/v1/bridge/*`)
 - `wolfram_app_id` — optional Wolfram|Alpha app id, enriches challenge explanations
-- `relay_url` — optional WebSocket URL of a relay (e.g. `ws://relay.example.org:8501`) so this
-  instance can validate with friend servers without a public IP
+- `relay_url` — WebSocket URL of a relay; defaults to the public project relay
+  `wss://relay.eulerquest.de` so this instance can validate with friend servers without a public
+  IP. Set it to another relay, or clear it to disable the relay connection.
 
 ### Data
 
@@ -120,8 +121,10 @@ unit of your choice. Open `http://localhost:8488/`.
    Without a public IP, connect both sides to a relay: set a relay URL (add-on option
    `relay_url`, env `MATHQUEST_RELAY_URL`, or **Konto → Relais & Mesh** for admins) and add
    friends by `relay://<server_id>?secret=<invite>`.
-5. **Relay hosting:** a public default relay is on the roadmap — until it exists, run your own
-   relay from `relay/` (see the relay section of the README) and point your instance(s) at it.
+5. **Relay:** the project hosts a public default relay at `wss://relay.eulerquest.de` (set as the
+   add-on default; for Docker/Unraid/plain Python set `MATHQUEST_RELAY_URL=wss://relay.eulerquest.de`).
+   You can also run your own relay from `relay/` (see the relay section of the README) and point
+   your instance(s) at it.
 6. **XP validation:** receipts stay `pending` until peers confirm them; with a single server
    the instance confirms locally.
 
