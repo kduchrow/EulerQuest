@@ -119,7 +119,7 @@ unit of your choice. Open `http://localhost:8488/`.
    direct port `8488` for this step.
 4. **Federation (optional):** add friend servers in **Konto → Freundeserver** or as an admin.
    Without a public IP, connect both sides to a relay: set a relay URL (add-on option
-   `relay_url`, env `MATHQUEST_RELAY_URL`, or **Konto → Relais & Mesh** for admins) and add
+   `relay_url`, env `MATHQUEST_RELAY_URL`, or **Admin-Seite → Relais & Mesh**) and add
    friends by `relay://<server_id>?secret=<invite>`.
 5. **Relay:** the project hosts a public default relay at `wss://relay.eulerquest.de` (set as the
    add-on default; for Docker/Unraid/plain Python set `MATHQUEST_RELAY_URL=wss://relay.eulerquest.de`).
@@ -148,5 +148,5 @@ unit of your choice. Open `http://localhost:8488/`.
   user — fix ownership or set `PUID`/`PGID` (Unraid: 99:100).
 - **PWA install missing:** install requires a secure context. Use the HTTPS URL or `localhost`;
   under ingress use the direct port instead.
-- **Leaderboard empty:** add friend servers or check **Konto → Relais & Mesh** for connection
+- **Leaderboard empty:** add friend servers or check **Admin-Seite → Relais & Mesh** for connection
   status; a federation error is stored per peer and never breaks the local page.

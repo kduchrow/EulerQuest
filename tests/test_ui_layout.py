@@ -73,18 +73,22 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("mathquest-shell-v12", sw)
+        self.assertIn("mathquest-shell-v13", sw)
 
-    def test_relay_mesh_ui_markers(self):
-        _, html = self._fetch("/")
+    def test_relay_mesh_ui_markers_in_admin(self):
+        _, html = self._fetch("/static/admin.html")
         for marker in ('id="relayCard"', 'id="relayStatus"', 'id="relayDiscoverable"', 'id="relayUrl"',
                        'id="relayQuery"', 'id="relayDirList"', "function loadRelay(", "function renderRelayCard(",
                        "function saveRelayUrl(", "function saveRelayDiscoverable(", "function searchRelayDirectory(",
                        "function addRelayFriend(", "/relay/config", "/relay/discoverable", "/relay/directory",
                        'id="relayRequireSecret"', 'id="relayInviteUrl"', 'id="relayDirect"',
                        "function saveRelayRequireSecret(", "function rotateRelaySecret(", "function connectByRelayId(",
-                       "/relay/require-secret", "/relay/secret"):
+                       "/relay/require-secret", "/relay/secret", "function pollRelayConnected("):
             self.assertIn(marker, html, marker)
+        # the user-facing page no longer carries the admin relay controls
+        _, idx = self._fetch("/")
+        for marker in ('id="relayCard"', 'id="relayUrl"', "/relay/config", "function saveRelayUrl("):
+            self.assertNotIn(marker, idx, marker)
         _, css = self._fetch("/static/app.css")
         self.assertIn(".relay-entry", css)
 
