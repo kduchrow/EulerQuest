@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MathQuest – Admin</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="static/app.css">
 <style>
   .adminhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 18px; }
   .adminhead a { color: var(--accent); text-decoration: none; font-size: 14px; }
@@ -15,7 +15,7 @@
 <body>
 <div class="wrap">
   <div class="adminhead">
-    <a href="/">← Zurück zum Üben</a>
+    <a href="./">← Zurück zum Üben</a>
     <h1 style="font-size: 22px; margin: 0;">🛠 MathQuest Admin</h1>
     <span class="muted" id="who" style="font-size: 13px; margin-left: auto;"></span>
   </div>
@@ -76,11 +76,11 @@
     </div>
   </div>
 
-  <footer>MathQuest Admin · <a href="/">zurück zum Üben</a></footer>
+  <footer>MathQuest Admin · <a href="./">zurück zum Üben</a></footer>
 </div>
 
 <script>
-const API = location.origin + "/api/v1";
+const API = "api/v1";
 const TOKEN = localStorage.getItem("mq_token") || "";
 
 function $(id) { return document.getElementById(id); }

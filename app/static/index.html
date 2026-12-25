@@ -4,23 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MathQuest · 3 Einheiten am Tag</title>
-<link rel="icon" href="/static/euler.svg" type="image/svg+xml">
-<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="static/euler.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f0d1a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="MathQuest">
-<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="apple-touch-icon" href="static/icon-180.png">
 <meta name="format-detection" content="telephone=no">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="static/app.css">
 </head>
 <body>
 <div class="wrap">
   <div id="offlineBanner" class="card hidden" style="border-color: var(--warn); padding: 10px 14px">📴 Offline – Antworten werden gesendet, sobald wieder Verbindung besteht.</div>
   <div id="installCard" class="card hidden" style="padding: 12px 16px">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <img src="/static/icon-192.png" alt="" width="44" height="44" style="border-radius:10px">
+      <img src="static/icon-192.png" alt="" width="44" height="44" style="border-radius:10px">
       <div style="flex:1 1 220px">
         <b>MathQuest als App</b>
         <div class="muted" id="installText" style="font-size:13px">Installiere die Seite auf dem Home-Bildschirm – ohne Browser-Leiste, mit eigenem Icon.</div>
@@ -121,7 +121,7 @@
       <button class="ghost small" id="navFortschritt" onclick="showTab('fortschritt')">📊 Fortschritt</button>
       <button class="ghost small" id="navLernen" onclick="showTab('lernen')">📚 Lernen</button>
       <button class="ghost small" id="navKonto" onclick="showTab('konto')">👤 Konto</button>
-      <a class="ghost small hidden" id="adminLink" href="/static/admin.html">🛠 Admin</a>
+      <a class="ghost small hidden" id="adminLink" href="static/admin.html">🛠 Admin</a>
     </nav>
 
     <section class="tabpane active" id="tabUeben">
@@ -226,7 +226,7 @@
       </div>
       <div class="card">
         <div class="lesson-title">Freundeserver</div>
-        <p class="muted" style="font-size:13px">Föderation über <code>relay://&lt;server_id&gt;</code> oder direkt per URL; Admins verwalten die Liste auch auf der <a href="/static/admin.html">Admin-Seite</a>.</p>
+        <p class="muted" style="font-size:13px">Föderation über <code>relay://&lt;server_id&gt;</code> oder direkt per URL; Admins verwalten die Liste auch auf der <a href="static/admin.html">Admin-Seite</a>.</p>
         <div id="friendMsg" class="muted" style="margin-top:8px"></div>
         <div id="friendsList" style="margin-top:6px"></div>
       </div>
@@ -277,7 +277,7 @@
 </div>
 
 <script>
-const API = location.origin + "/api/v1";
+const API = "api/v1";
 let TOKEN = localStorage.getItem("mq_token") || "";
 let STATE = null;
 let LB_SCOPE = "global";
@@ -2067,8 +2067,11 @@ function applyShortcut() {
 setupInstallHint();
 setupOnlineBanner();
 applyShortcut();
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+// Under Home Assistant ingress the app is mounted below /api/hassio_ingress/<token>/ —
+// a root-scoped service worker (and PWA install) is not possible there.
+const MQ_INGRESS = /^\/api\/hassio_ingress\//.test(location.pathname);
+if (!MQ_INGRESS && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
 if (TOKEN) refreshAll();

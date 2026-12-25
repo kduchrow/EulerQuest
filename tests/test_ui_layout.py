@@ -40,8 +40,8 @@ class UiLayoutTests(unittest.TestCase):
         self.assertIn('id="flowChips"', html)
         self.assertIn('id="flowStage"', html)
         self.assertIn("function showTab(", html)
-        self.assertIn('/static/admin.html', html)
-        self.assertIn('/static/app.css', html)
+        self.assertIn('static/admin.html', html)
+        self.assertIn('static/app.css', html)
 
     def test_admin_parts_moved_to_own_page(self):
         status, html = self._fetch("/static/admin.html")
@@ -73,7 +73,7 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("mathquest-shell-v11", sw)
+        self.assertIn("mathquest-shell-v12", sw)
 
     def test_relay_mesh_ui_markers(self):
         _, html = self._fetch("/")

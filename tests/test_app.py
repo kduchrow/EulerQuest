@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -186,21 +187,23 @@ class ApiTests(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
             headers = {k.lower(): v for k, v in resp.headers.items()}
         self.assertEqual(headers.get("x-content-type-options"), "nosniff")
-        self.assertEqual(headers.get("x-frame-options"), "DENY")
+        self.assertEqual(headers.get("x-frame-options"), "SAMEORIGIN")
         self.assertEqual(headers.get("referrer-policy"), "no-referrer")
         self.assertIn("default-src 'self'", headers.get("content-security-policy", ""))
-        self.assertIn("frame-ancestors 'none'", headers.get("content-security-policy", ""))
+        self.assertIn("frame-ancestors 'self'", headers.get("content-security-policy", ""))
+        self.assertIn("base-uri 'self'", headers.get("content-security-policy", ""))
     def test_pwa_manifest_icons_and_service_worker(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/manifest.json", timeout=5) as resp:
             manifest = json.loads(resp.read().decode())
         self.assertEqual(manifest["display"], "standalone")
-        self.assertEqual(manifest["start_url"].split("?")[0], "/")
+        self.assertEqual(manifest["start_url"].split("?")[0], "./")
         sizes = {i["sizes"] for i in manifest["icons"]}
         self.assertIn("192x192", sizes)
         self.assertIn("512x512", sizes)
         self.assertTrue(any(i.get("purpose") == "maskable" for i in manifest["icons"]))
         for icon in manifest["icons"]:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{icon['src']}", timeout=5) as r:
+            icon_url = urllib.parse.urljoin(f"http://127.0.0.1:{self.port}/", icon["src"])
+            with urllib.request.urlopen(icon_url, timeout=5) as r:
                 self.assertEqual(r.status, 200)
                 self.assertGreater(len(r.read()), 100)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/sw.js", timeout=5) as r:
