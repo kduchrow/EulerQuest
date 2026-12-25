@@ -130,7 +130,9 @@ def main():
         notarised = req(b + "/api/v1/checkpoints/notarised")["notarised"]
         mine = [n for n in notarised if n["issuer_url"] == a]
         print("B notarised checkpoints from A:", [(n["day"], n["seq"], n["total_xp"]) for n in mine])
-        assert mine and mine[0]["tip_hash"] == cp["tip_hash"], (mine, cp)
+        # notarised checkpoints are returned newest-first, but checkpoints received in the
+        # same second can tie on received_at — match by tip hash instead of position.
+        assert mine and cp["tip_hash"] in {n["tip_hash"] for n in mine}, (mine, cp)
 
         # 6) tampered XP is still refused
         r0 = ledger["receipts"][0]
