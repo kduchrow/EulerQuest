@@ -27,7 +27,7 @@ class DocsLayoutTests(unittest.TestCase):
 
     def test_wiki_index_lists_every_page(self):
         index = _read(os.path.join(WIKI, "README.md"))
-        pages = sorted(f for f in os.listdir(WIKI) if f.endswith(".md") and f != "README.md")
+        pages = sorted(f for f in os.listdir(WIKI) if f.endswith(".md") and f != "README.md" and not f.startswith("_"))
         self.assertGreaterEqual(len(pages), 10)
         for page in pages:
             self.assertIn("(%s)" % page, index, page)
@@ -51,6 +51,19 @@ class DocsLayoutTests(unittest.TestCase):
         for name in os.listdir(WIKI):
             if name.endswith(".md"):
                 check(os.path.join(WIKI, name), WIKI)
+
+    def test_wiki_sync_workflow_publishes_to_github_wiki(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "wiki-sync.yml"), encoding="utf-8") as fh:
+            wf = fh.read()
+        for needle in ("repository: ${{ github.repository }}.wiki", "contents: write",
+                       "docs/wiki", "mv README.md Home.md", "docs/INSTALL.md", "Installation.md",
+                       "docs/media", "workflow_dispatch"):
+            self.assertIn(needle, wf, needle)
+        # sidebar page exists and links resolve
+        sidebar = _read(os.path.join(WIKI, "_Sidebar.md"))
+        self.assertIn("(README.md)", sidebar)
+        self.assertIn("(../INSTALL.md)", sidebar)
+        self.assertIn("(api.md)", sidebar)
 
     def test_wiki_keeps_the_full_api_description(self):
         api = _read(os.path.join(WIKI, "api.md"))

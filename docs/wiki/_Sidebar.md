@@ -1,0 +1,17 @@
+**EulerQuest**
+
+- [Home](README.md)
+- [Installation](../INSTALL.md)
+- [Learning & gamification](learn.md)
+- [API (v1)](api.md)
+- [Architecture](architecture.md)
+- [Federation & validation](federation.md)
+- [Relay & discovery](relay.md)
+- [Matrix bot & chat](bot.md)
+- [Deployment & images](deployment.md)
+- [HA add-on internals](addon.md)
+- [MCP & API keys](mcp.md)
+- [Operations & admin](operations.md)
+- [Geometrium](geometrium.md)
+- [Roadmap & limits](roadmap.md)
+- [Name history](name-history.md)

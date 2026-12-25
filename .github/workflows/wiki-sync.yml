@@ -1,0 +1,70 @@
+name: sync wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/wiki/**"
+      - "docs/INSTALL.md"
+      - "docs/media/**"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: true
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Checkout GitHub wiki
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mirror docs/wiki to the GitHub wiki
+        working-directory: wiki
+        run: |
+          set -euo pipefail
+          git config user.name "eulerquest-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # mirror: remove old pages/assets, copy fresh ones (single source: repo docs/)
+          find . -maxdepth 1 -type f \( -name '*.md' -o -name '*.png' -o -name '*.gif' -o -name '*.mp4' \) -delete
+          rm -rf media && mkdir -p media
+          cp ../repo/docs/media/* media/
+          cp ../repo/docs/wiki/*.md .
+          mv README.md Home.md
+          cp ../repo/docs/INSTALL.md Installation.md
+          python3 - <<'PY'
+          import glob, re
+          def fix(text):
+              text = text.replace("](../INSTALL.md#", "](Installation.md#")
+              text = text.replace("](../INSTALL.md)", "](Installation.md)")
+              text = text.replace("](../unraid/docker-compose.yml)", "](https://github.com/kduchrow/EulerQuest/blob/main/unraid/docker-compose.yml)")
+              text = text.replace("](../media/", "](media/")
+              text = text.replace("](../../README.md)", "](https://github.com/kduchrow/EulerQuest/blob/main/README.md)")
+              text = text.replace("](README.md)", "](Home.md)")
+              return text
+          for name in glob.glob("*.md"):
+              with open(name, encoding="utf-8") as fh:
+                  src = fh.read()
+              out = fix(src)
+              if out != src:
+                  with open(name, "w", encoding="utf-8") as fh:
+                      fh.write(out)
+          PY
+          git add -A
+          if git diff --cached --quiet; then echo "wiki is already up to date"; exit 0; fi
+          git commit -m "docs: sync wiki from repository (${GITHUB_SHA::7})"
+          git push
