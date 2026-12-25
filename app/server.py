@@ -226,13 +226,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "version": SERVER_VERSION})
             if path == "/api/v1/i18n":
                 user = auth.user_from_credential(_bearer_token(self))
-                pref = prefs.get(user["id"]).get("language", "") if user else ""
+                saved = prefs.get(user["id"]) if user else {}
                 header = self.headers.get("Accept-Language")
                 return self._send(200, {
                     "default": i18n.DEFAULT,
+                    "default_level": i18n.DEFAULT_LEVEL,
                     "languages": i18n.languages(),
+                    "levels": i18n.levels(),
                     "detected": i18n.detect(header),
-                    "lang": i18n.resolve(pref, header),
+                    "lang": i18n.resolve(saved.get("language", ""), header),
+                    "level": i18n.resolve_level(saved.get("reading_level", ""), saved.get("language", "")),
                 })
             if path.startswith("/api/v1/i18n/"):
                 code = path[len("/api/v1/i18n/"):]
@@ -240,12 +243,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "Unknown language"})
                 return self._send(200, {
                     "lang": code,
-                    "base": i18n.base(code),
-                    "simple": i18n.is_simple(code),
                     "fallback": i18n.fallback_chain(code),
                     "version": SERVER_VERSION,
                     "hash": i18n.pack_hash(code),
-                    "strings": i18n.strings(code),
+                    "strings": i18n.effective(code, "standard"),
+                    "simple": i18n.effective(code, "simple"),
                 }, extra_headers={"Cache-Control": "public, max-age=300"})
             if path == "/api/v1/node":
                 return self._send(200, {

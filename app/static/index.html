@@ -181,9 +181,14 @@
     <section class="tabpane" id="tabKonto">
       <div class="card" id="langCard">
         <div class="lesson-title" data-i18n="lang.title">🌐 Sprache</div>
-        <p class="muted" style="font-size:13px" data-i18n="lang.hint">Sprache der Oberfläche. Die Sprachpakete werden bei Bedarf geladen.</p>
+        <p class="muted" style="font-size:13px" data-i18n="lang.hint">Sprache und Leseniveau der Oberfläche. Die Sprachpakete werden bei Bedarf geladen.</p>
         <div class="row" style="align-items:center">
+          <label class="muted" for="prefLang" style="font-size:13px;min-width:110px" data-i18n="lang.language">Sprache</label>
           <select id="prefLang" onchange="setLanguage(this.value)"></select>
+        </div>
+        <div class="row" style="align-items:center;margin-top:8px">
+          <label class="muted" for="prefLevel" style="font-size:13px;min-width:110px" data-i18n="lang.level">Leseniveau</label>
+          <select id="prefLevel" onchange="setLevel(this.value)"></select>
         </div>
         <div id="langMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
       </div>
@@ -253,27 +258,34 @@ function $(id) { return document.getElementById(id); }
 
 // ---------------------------------------------------------------- i18n (lazy language packs)
 const I18N_KEY = "mq_lang";
-let I18N = { lang: "de", strings: {}, languages: [], default: "de", ready: false };
+const I18N_LEVEL_KEY = "mq_level";
+let I18N = { lang: "de", level: "standard", strings: {}, simple: {}, languages: [], levels: [],
+             default: "de", default_level: "standard", ready: false };
 
 function t(key, fallback) {
-  const val = I18N.strings && I18N.strings[key];
+  const table = (I18N.level === "simple" && I18N.simple && Object.keys(I18N.simple).length) ? I18N.simple : I18N.strings;
+  let val = table && table[key];
+  if ((typeof val !== "string" || !val) && table !== I18N.strings) val = I18N.strings && I18N.strings[key];
   if (typeof val === "string" && val) return val;
   return fallback !== undefined ? fallback : key;
 }
 
 function applyI18n() {
   if (I18N.ready) document.documentElement.lang = I18N.lang;
-  if (I18N.strings["app.title"]) document.title = I18N.strings["app.title"];
+  if (I18N.strings["app.title"]) document.title = t("app.title");
   document.querySelectorAll("[data-i18n]").forEach((el) => {
-    const val = I18N.strings[el.getAttribute("data-i18n")];
+    const key = el.getAttribute("data-i18n");
+    const val = (I18N.level === "simple" ? (I18N.simple && I18N.simple[key]) : null) || I18N.strings[key];
     if (typeof val === "string" && val) el.textContent = val;
   });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
-    const val = I18N.strings[el.getAttribute("data-i18n-placeholder")];
+    const key = el.getAttribute("data-i18n-placeholder");
+    const val = (I18N.level === "simple" ? (I18N.simple && I18N.simple[key]) : null) || I18N.strings[key];
     if (typeof val === "string" && val) el.setAttribute("placeholder", val);
   });
   document.querySelectorAll("[data-i18n-title]").forEach((el) => {
-    const val = I18N.strings[el.getAttribute("data-i18n-title")];
+    const key = el.getAttribute("data-i18n-title");
+    const val = (I18N.level === "simple" ? (I18N.simple && I18N.simple[key]) : null) || I18N.strings[key];
     if (typeof val === "string" && val) el.setAttribute("title", val);
   });
   const sel = $("prefLang");
@@ -286,6 +298,17 @@ function applyI18n() {
       sel.appendChild(opt);
     });
     sel.value = I18N.lang;
+  }
+  const lsel = $("prefLevel");
+  if (lsel && I18N.levels.length) {
+    lsel.innerHTML = "";
+    I18N.levels.forEach((lvl) => {
+      const opt = document.createElement("option");
+      opt.value = lvl.code;
+      opt.textContent = t("level." + lvl.code, lvl.native_name || lvl.name || lvl.code);
+      lsel.appendChild(opt);
+    });
+    lsel.value = I18N.level;
   }
 }
 
@@ -302,6 +325,8 @@ async function setLanguage(code, opts) {
     const meta = await loadLangPack(code);
     I18N.lang = meta.lang;
     I18N.strings = meta.strings || {};
+    I18N.simple = meta.simple || {};
+    if (opts.level && I18N.levels.some((l) => l.code === opts.level)) I18N.level = opts.level;
     I18N.ready = true;
     try { localStorage.setItem(I18N_KEY, I18N.lang); } catch (e) {}
     applyI18n();
@@ -314,16 +339,34 @@ async function setLanguage(code, opts) {
   }
 }
 
+async function setLevel(level, opts) {
+  opts = opts || {};
+  if (!I18N.levels.some((l) => l.code === level)) return;
+  I18N.level = level;
+  try { localStorage.setItem(I18N_LEVEL_KEY, level); } catch (e) {}
+  applyI18n();
+  const msg = $("langMsg");
+  if (msg) msg.textContent = opts.quiet ? "" : t("lang.saved");
+  if (!opts.fromServer && TOKEN) {
+    try { await savePrefs({ reading_level: level }); } catch (e) {}
+  }
+}
+
 async function initI18n() {
   try {
     const res = await fetch(API + "/i18n");
     const info = await res.json();
     I18N.languages = info.languages || [];
+    I18N.levels = info.levels || [];
     I18N.default = info.default || "de";
-    let stored = "";
+    I18N.default_level = info.default_level || "standard";
+    let stored = "", storedLevel = "";
     try { stored = localStorage.getItem(I18N_KEY) || ""; } catch (e) {}
-    const wanted = stored || (PREFS && PREFS.language) || info.lang || I18N.default;
-    await setLanguage(wanted, { fromServer: true, quiet: true });
+    try { storedLevel = localStorage.getItem(I18N_LEVEL_KEY) || ""; } catch (e) {}
+    const wantedLang = stored || (PREFS && PREFS.language) || info.lang || I18N.default;
+    const wantedLevel = storedLevel || (PREFS && PREFS.reading_level) || info.level || I18N.default_level;
+    I18N.level = (I18N.levels.some((l) => l.code === wantedLevel)) ? wantedLevel : "standard";
+    await setLanguage(wantedLang, { level: I18N.level, fromServer: true, quiet: true });
   } catch (e) { /* keep the built-in German strings */ }
 }
 
@@ -542,7 +585,7 @@ async function openExtra() {
 }
 
 // ---------------------------------------------------------------- prefs (Notizbrett)
-const PREF_DEFAULTS = { language: "", whiteboard: { mode: "auto", pen_width: 4, grid: true, palm: true, landscape_hint: true } };
+const PREF_DEFAULTS = { language: "", reading_level: "", whiteboard: { mode: "auto", pen_width: 4, grid: true, palm: true, landscape_hint: true } };
 let PREF_MSG = "";
 
 function clonePrefs() { return JSON.parse(JSON.stringify(PREF_DEFAULTS)); }
@@ -550,8 +593,9 @@ function mergePrefs(src) {
   const out = clonePrefs();
   if (src && typeof src === "object") {
     if (typeof src.language === "string") out.language = src.language;
+    if (typeof src.reading_level === "string") out.reading_level = src.reading_level;
     Object.keys(out).forEach((sec) => {
-      if (sec === "language") return;
+      if (sec === "language" || sec === "reading_level") return;
       if (src[sec] && typeof src[sec] === "object") {
         Object.keys(out[sec]).forEach((k) => { if (k in src[sec]) out[sec][k] = src[sec][k]; });
       }
@@ -576,6 +620,10 @@ async function loadPrefs() {
       if (PREFS.language && PREFS.language !== I18N.lang) {
         setLanguage(PREFS.language, { fromServer: true, quiet: true });
       }
+      const savedLevel = PREFS.reading_level || "standard";
+      if (savedLevel !== I18N.level) {
+        setLevel(savedLevel, { fromServer: true, quiet: true });
+      }
     }
   } catch (e) { /* offline: cached prefs stay */ }
 }
@@ -583,7 +631,8 @@ async function loadPrefs() {
 async function savePrefs(patch) {
   const nextWb = Object.assign({}, PREFS.whiteboard, (patch.whiteboard || {}));
   const nextLang = (patch.language !== undefined) ? patch.language : (PREFS.language || "");
-  PREFS = mergePrefs({ whiteboard: nextWb, language: nextLang });
+  const nextLevel = (patch.reading_level !== undefined) ? patch.reading_level : (PREFS.reading_level || "");
+  PREFS = mergePrefs({ whiteboard: nextWb, language: nextLang, reading_level: nextLevel });
   saveCachedPrefs();
   renderPrefsCard();
   applyBoardPrefs();
@@ -601,6 +650,7 @@ async function savePrefs(patch) {
 function renderPrefsCard() {
   const wb = PREFS.whiteboard || {};
   if ($("prefLang")) $("prefLang").value = PREFS.language || I18N.lang;
+  if ($("prefLevel")) $("prefLevel").value = PREFS.reading_level || I18N.level || "standard";
   if ($("prefWbMode")) $("prefWbMode").value = wb.mode;
   if ($("prefWbPen")) $("prefWbPen").value = String(wb.pen_width);
   if ($("prefWbGrid")) $("prefWbGrid").checked = !!wb.grid;

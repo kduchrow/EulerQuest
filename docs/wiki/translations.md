@@ -1,50 +1,73 @@
 # Translations (language packs)
 
-The interface speaks **German** and **English**, each in a normal and a *simple* variant for children
-and learners:
+The interface speaks **German** and **English**. Independently of the language the reader picks a
+**reading level** — *standard* or *simple* (Einfache Sprache / Easy English for children and learners).
 
-| Code | Name | Notes |
+| File | Language | Notes |
 |---|---|---|
-| `de` | Deutsch | reference pack (source of truth for keys) |
-| `de-simple` | Deutsch · Einfach | Einfache Sprache: short sentences, active voice, explained words |
-| `en` | English | |
-| `en-simple` | English · Easy | Easy English for children and learners |
+| `app/locales/de.json` | Deutsch | reference pack (source of truth for keys) |
+| `app/locales/en.json` | English | falls back to `de` for missing keys |
 
-Packs are plain JSON files in [`app/locales/`](https://github.com/kduchrow/EulerQuest/tree/main/app/locales)
-(`<code>.json`, flat `key -> text`). All packs must carry the same keys; missing keys fall back at
-runtime (`de-simple` → `de`, `en-simple` → `en` → `de`, `en` → `de`).
+Packs are flat JSON (`key -> text`) in [`app/locales/`](https://github.com/kduchrow/EulerQuest/tree/main/app/locales).
+Every key has a simple-language twin stored next to it under `<key>__simple`:
 
-## How the app loads them (on demand)
+```json
+{
+  "login.title": "Willkommen. Euler wartet.",
+  "login.title__simple": "Willkommen! Euler wartet."
+}
+```
 
-- `GET /api/v1/i18n` → catalogue: default language, detected browser language (from `Accept-Language`)
-  and the effective language for the current user.
-- `GET /api/v1/i18n/<code>` → one pack with fallbacks merged, plus `hash` and `fallback` metadata.
-  Cacheable (`Cache-Control: public, max-age=300`).
-- The frontend loads **only the active pack** (never all languages) and stores the choice in the
-  user preference `prefs.language` (`""` = auto) and in `localStorage` for the login screen.
-- The switcher lives in the account tab (**🌐 Sprache / 🌐 Language**).
+There are only two language files — the simple variant is a **reading level**, not a separate
+language. Profile settings: `language` (`de` | `en`, empty = auto) and `reading_level`
+(`standard` | `simple`); both are independent, so `de` + `simple` and `en` + `standard` are just two
+of four combinations.
+
+## Fallback rules
+
+For every key the first hit wins:
+
+1. own language, requested level (`key__simple` when `simple`, else `key`)
+2. own language, standard text (`key`) — if the simple twin is missing
+3. fallback languages (`en` → `de`) with the same rules
+
+## How the app loads packs (on demand)
+
+- `GET /api/v1/i18n` → catalogue: `default`, `default_level`, `languages` (`de`, `en`), `levels`
+  (`standard`, `simple`), `detected` browser language (from `Accept-Language`), effective `lang` and
+  `level` for the current user (prefs > header > default).
+- `GET /api/v1/i18n/<lang>` → `strings` (standard) and `simple` (simple level), both already merged
+  with the fallback chain, plus `hash`, `fallback` and `version`. Cacheable
+  (`Cache-Control: public, max-age=300`).
+- The frontend loads **only the active language** (never all languages). Both levels arrive in that
+  one response, so toggling the level is instant and needs no request; the choice is stored in the
+  user prefs and in `localStorage` for the login screen.
+- The switcher lives in the account tab (**🌐 Sprache / 🌐 Language**): one select for the language,
+  one for the reading level.
 
 ## Adding or changing strings
 
-1. Add the key + German text to `app/locales/de.json` (keep keys lowercase, dotted, e.g. `stats.points`).
-2. Add the same key to `de-simple.json`, `en.json` and `en-simple.json`.
-3. Use `{name}` placeholders when a value needs interpolation — keep the same placeholder names in
-   every language.
-4. Run the coverage checker and the tests:
+1. Add the key + German text to `app/locales/de.json` (lowercase, dotted, e.g. `stats.points`).
+2. Add `key__simple` right below it (German simple language).
+3. Add both entries to `app/locales/en.json`.
+4. Use `{name}` placeholders when a value needs interpolation — keep the same placeholder names in
+   every language and in the simple twin.
+5. Run the coverage checker and the tests:
 
    ```bash
    python3 scripts/i18n_coverage.py
    python3 -m unittest tests.test_i18n
    ```
 
-   Missing keys, empty values or placeholder mismatches fail the checker (and CI).
-5. In the page markup use `data-i18n="key"` (text), `data-i18n-placeholder="key"` or
+   Missing keys, missing simple twins, orphans, empty values or placeholder mismatches fail the
+   checker (and CI).
+6. In the page markup use `data-i18n="key"` (text), `data-i18n-placeholder="key"` or
    `data-i18n-title="key"`; in JavaScript use `t("key", fallback)`. Server-side code can use
-   `i18n.t(lang, "key", **params)`.
+   `i18n.t(lang, "key", level="simple", **params)`.
 
 ## Writing simple language
 
-- One idea per sentence; aim for ≤ 12 words per sentence; use active voice and "du/dein" (German) / "you" (English).
+- One idea per sentence; aim for ≤ 12 words per sentence; active voice, "du/dein" (German) / "you" (English).
 - Avoid subjunctive, passive, nominal style and filler words. Explain a technical term the first time
   it appears (e.g. "Serie (Streak)").
 - Keep proper names (`EulerQuest`, `Geometrium`) unchanged and keep numbers, units and formulas as-is.
@@ -52,15 +75,17 @@ runtime (`de-simple` → `de`, `en-simple` → `en` → `de`, `en` → `de`).
 
 ## Weblate (community translation)
 
-The files follow Weblate's **JSON (monolingual)** layout: one file per language, identical keys.
-Suggested Weblate component settings once the project is created:
+The files follow Weblate's **JSON (monolingual)** layout: one file per real language code, flat keys,
+identical key sets — the simple twins are ordinary keys, so Weblate shows real languages (`de`, `en`)
+with full coverage instead of inventing pseudo-language codes. Suggested component settings:
 
 - Repository: `https://github.com/kduchrow/EulerQuest`
 - File format: *JSON file* (monolingual), file mask: `app/locales/*.json`
-- Base/Source language: `de`; additional languages: `de-simple`, `en`, `en-simple`
+- Base/Source language: `de`; additional language: `en`
 - Push: Weblate branch → pull request (or direct push to `main` after CI passes)
-- Translation flags: prefer a fallback chain per language; enable checks for inconsistent
-  placeholders and missing `data-i18n` keys.
+- Enable the checks for inconsistent placeholders; add a glossary for `EulerQuest`/`Geometrium`
+- Optional: search/label `__simple` keys with a Weblate label ("simple language") so translators can
+  filter the easy-language wording explicitly.
 
 Weblate edits create normal commits/PRs; our tests (`tests/test_i18n.py`, coverage script) stay the
 gate. Because the wiki is generated from `docs/wiki/`, this page is mirrored to the GitHub wiki as well.
@@ -68,5 +93,5 @@ gate. Because the wiki is generated from `docs/wiki/`, this page is mirrored to 
 ## Status
 
 Phase 1 (this change): shell — login, header, stats, navigation, install/offline hints, footer and the
-language switcher. Phase 2 extends the same packs to the tabs, admin page, API messages and the
+language/level switcher. Phase 2 extends the same packs to the tabs, admin page, API messages and the
 generated learning texts (task prompts, explanations, missions, chat).
