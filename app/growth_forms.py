@@ -23,6 +23,7 @@ import hashlib
 import math
 
 ALGO_V2 = 2
+ALGO_V3 = 3
 
 # --- palettes (index -> [light, mid, dark]); index < 10 is the v1 palette set --------
 PALETTES = [
@@ -174,12 +175,13 @@ def params(run_seed, algo=ALGO_V2):
 def fingerprint(run_seed, algo=ALGO_V2):
     """Exact-parameter fingerprint: two runs with the same value render identically."""
     p = params(run_seed, algo)
+    gver = 2 if p["algo"] >= 2 else 1  # v3 only adds the sky layer; geometry claims are shared with v2
     if p["family"] == "bloom":
         # bloom geometry = palette + per-petal jitter from this hash
-        raw = f"{p['algo']}|bloom|{p['pal_idx']}|{p['bloom_hash']}"
+        raw = f"{gver}|bloom|{p['pal_idx']}|{p['bloom_hash']}"
     else:
         raw = "|".join(str(x) for x in (
-            p["algo"], "crystal", p["pal_idx"], p["k"], p["facet"], p["core"],
+            gver, "crystal", p["pal_idx"], p["k"], p["facet"], p["core"],
             repr(p["delta"]), repr(p["branchK"]), repr(p["branchW"]),
             repr(p["ringRot"]), repr(p["twist"]),
         ))
@@ -189,6 +191,7 @@ def fingerprint(run_seed, algo=ALGO_V2):
 def coarse(run_seed, algo=ALGO_V2):
     """Coarse look class (what a human notices first) — unique per user across runs."""
     p = params(run_seed, algo)
+    gver = 2 if p["algo"] >= 2 else 1
     if p["family"] == "bloom":
-        return f"{p['algo']}|bloom|{p['pal_idx']}"
-    return f"{p['algo']}|crystal|{p['pal_idx']}|{p['k']}|{p['facet']}|{p['core']}"
+        return f"{gver}|bloom|{p['pal_idx']}"
+    return f"{gver}|crystal|{p['pal_idx']}|{p['k']}|{p['facet']}|{p['core']}"

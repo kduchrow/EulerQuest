@@ -60,7 +60,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_growth_claims_user_coarse ON growth_form_c
 CREATE INDEX IF NOT EXISTS idx_growth_claims_run ON growth_form_claims(run_id);
 """
 
-ALGO_VERSION = growth_forms.ALGO_V2
+ALGO_VERSION = growth_forms.ALGO_V3
 KINDS = ("day", "receipt", "freeze")
 CLAIM_ATTEMPTS = 64
 _CLAIMS_MIGRATED_KEY = "growth_claims_migrated"

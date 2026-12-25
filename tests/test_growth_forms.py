@@ -21,7 +21,7 @@ def _user(prefix="gf"):
     return auth.register(prefix + uuid.uuid4().hex[:6], "geheim")
 
 
-def _js_params(seeds, algos=(1, 2)):
+def _js_params(seeds, algos=(1, 2, 3)):
     """Run the browser's own growthParams() under node and return the results."""
     with open(os.path.join(ROOT, "app", "static", "index.html"), encoding="utf-8") as fh:
         html = fh.read()
@@ -101,11 +101,11 @@ class GrowthFormsTests(unittest.TestCase):
         db.init_db()
         uid = _user()
         run = growth.add_seed(uid, "day", f"{uid}:2026-05-01", day="2026-05-01") and growth.active_run(uid)
-        self.assertEqual(run["algo_version"], 2)
+        self.assertEqual(run["algo_version"], 3)
         self.assertEqual(len(run["run_seed"]), 32)
         claim = db.one("SELECT * FROM growth_form_claims WHERE run_id=?", (run["id"],))
         self.assertIsNotNone(claim)
-        self.assertEqual(claim["fingerprint"], growth_forms.fingerprint(run["run_seed"], 2))
+        self.assertEqual(claim["fingerprint"], growth_forms.fingerprint(run["run_seed"], 3))
         self.assertEqual(claim["user_id"], uid)
 
     def test_streak_break_runs_never_repeat_same_user_class(self):
@@ -185,6 +185,15 @@ class GrowthFormsTests(unittest.TestCase):
         self.assertNotEqual(c1["fingerprint"], c2["fingerprint"])
         self.assertTrue(db.get_meta("growth_claims_migrated"))
 
+    def test_v3_geometry_matches_v2_so_claims_stay_valid(self):
+        # v3 only adds the sky layer; geometry parameters (and fingerprints) are those of v2
+        for seed in ("9502614e05811419", "abc123", "sky-var-3"):
+            a, b = growth_forms.params(seed, 3), growth_forms.params(seed, 2)
+            for key in ("family", "pal_idx", "k", "delta", "branchK", "branchW", "facet", "core", "ringRot", "twist"):
+                self.assertEqual(a[key], b[key], key)
+            self.assertEqual(growth_forms.fingerprint(seed, 3), growth_forms.fingerprint(seed, 2))
+            self.assertEqual(growth_forms.coarse(seed, 3), growth_forms.coarse(seed, 2))
+
     def test_claim_table_has_unique_fingerprint(self):
         db.init_db()
         fp = growth_forms.fingerprint("unique-probe", 2)
@@ -215,6 +224,17 @@ class GrowthUiMarkerTests(unittest.TestCase):
         self.assertIn("growthSVG(run.run_seed, run.kinds, { icon: true, algo: run.algo_version })", self.html)
         self.assertIn("growthSVG(run.run_seed, kinds, { algo: run.algo_version })", self.html)
         self.assertIn("{ icon: true, algo: g.algo_version }", self.html)
+
+    def test_sky_layer_and_toggle_markers(self):
+        for marker in ("function skyParams", "function gSky", 'gRngFor("mq-sky|", runSeed, 3)',
+                       "function toggleGrowthLayer", 'const cls = "layer-no-" + kind',
+                       '<g class="g-sky">', '<g class="g-geo">', "g = Math.ceil(n / 2), s = Math.floor(n / 2)"):
+            self.assertIn(marker, self.html)
+        self.assertIn("growth-layers", self.html)
+        css = open(os.path.join(ROOT, "app", "static", "app.css"), encoding="utf-8").read()
+        self.assertIn(".growth-big.layer-no-sky .g-sky", css)
+        self.assertIn('id="glGeo"', self.html)
+        self.assertIn('id="glSky"', self.html)
 
     def test_euler_belly_shows_current_geometrium(self):
         self.assertIn('id="eulerBelly" clip-path="url(#eubelly)"', self.html)
