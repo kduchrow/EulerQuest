@@ -25,6 +25,7 @@ options:
   timezone: Europe/Berlin
   bridge_key: ""
   wolfram_app_id: ""
+  relay_url: ""
 schema:
   node_name: str
   node_url: url?
@@ -32,6 +33,7 @@ schema:
   timezone: tz?
   bridge_key: password?
   wolfram_app_id: str?
+  relay_url: str?
 environment:
   MATHQUEST_PORT: "8488"
   MATHQUEST_DB: /data/mathquest.db

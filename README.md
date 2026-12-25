@@ -49,6 +49,10 @@ algo v3), animated from 1 to 200 seeds.
 
 ![Evolution of one seed](docs/media/geometrium-evolution.png)
 
+## Installing
+
+Step-by-step guides for every hosting option (Home Assistant add-on with the one-click button, Docker Compose, Unraid, plain Python, first user/admin, PWA, federation, backups, troubleshooting): **[docs/INSTALL.md](docs/INSTALL.md)**.
+
 ## Three units per day
 
 1. **🧠 Warm-up** — 5 mental-arithmetic tasks (level 1–10, adaptive; level 6+
@@ -407,6 +411,10 @@ fetches tasks from a remote instance instead of `127.0.0.1`.
 
 MathQuest ships as a Home Assistant add-on (`ha-addon/mathquest/`), so a household that runs HA
 can host it with two clicks and reach it from the sidebar panel or the HA companion app.
+
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FMathQuest)
+
+One click adds this repository to your own Home Assistant instance. Or manually:
 
 1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories** → add `https://github.com/kduchrow/MathQuest`
 2. Install **MathQuest**, optionally set `node_name` / `node_url` / `admin_users` / `timezone`

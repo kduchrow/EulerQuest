@@ -6,6 +6,10 @@ works out of the box (no port forwarding, no extra certificate).
 
 ## Install
 
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkduchrow%2FMathQuest)
+
+Or manually:
+
 1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories**
 2. Add `https://github.com/kduchrow/MathQuest` and close the dialog.
 3. Pick **MathQuest** from the store (section "MathQuest"), click **Install** and wait for
@@ -25,6 +29,7 @@ works out of the box (no port forwarding, no extra certificate).
 | `timezone` | Timezone for day rollover and streak (`Europe/Berlin` default) |
 | `bridge_key` | Shared key for the chat bridge endpoints (optional) |
 | `wolfram_app_id` | Wolfram\|Alpha app id for enrichment (optional) |
+| `relay_url` | WebSocket URL of a relay, e.g. `ws://relay.example.org:8501` (optional, for federation without a public IP) |
 
 ## Data
 

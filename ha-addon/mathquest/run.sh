@@ -24,6 +24,7 @@ MAP = {
     "timezone": ["TZ", "MATHQUEST_TZ"],
     "bridge_key": ["MATHQUEST_BRIDGE_KEY"],
     "wolfram_app_id": ["WOLFRAM_APP_ID"],
+    "relay_url": ["MATHQUEST_RELAY_URL"],
 }
 for key, names in MAP.items():
     value = opts.get(key)
