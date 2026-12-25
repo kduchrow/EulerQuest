@@ -400,7 +400,11 @@ ghcr.io/<owner>/eulerquest:<short-sha>   # reproducible
 ghcr.io/<owner>/eulerquest:v0.1.0        # tag push (optional)
 ```
 
-**Unraid (template):** `unraid/eulerquest.xml` lives in the repo. In Unraid:
+**Unraid:** either the template (`unraid/eulerquest.xml`; Docker → Add Container → load template
+from URL) or the Docker Compose stack [`unraid/docker-compose.yml`](unraid/docker-compose.yml) for
+the Compose Manager plugin (instructions in [docs/INSTALL.md](docs/INSTALL.md#unraid-with-docker-compose-compose-manager-plugin)).
+
+Template flow: in Unraid:
 Docker → Add Container → load template from URL
 (`https://raw.githubusercontent.com/<owner>/EulerQuest/main/unraid/eulerquest.xml`),
 or copy the file to `/boot/config/plugins/dockerMan/templates-user/my-EulerQuest.xml`

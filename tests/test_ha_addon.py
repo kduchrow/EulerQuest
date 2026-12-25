@@ -111,6 +111,27 @@ class HaAddonTests(unittest.TestCase):
                        "wss://relay.eulerquest.de", "public default relay"):
             self.assertIn(needle, install)
 
+    def test_unraid_compose_stack(self):
+        with open(os.path.join(ROOT, "unraid", "docker-compose.yml"), encoding="utf-8") as fh:
+            text = fh.read()
+        for needle in ("image: ghcr.io/kduchrow/eulerquest:latest", "/mnt/user/appdata/eulerquest:/data",
+                       '"8488:8488"', "EULERQUEST_DB: /data/mathquest.db", "EULERQUEST_RELAY_URL: \"wss://relay.eulerquest.de\"",
+                       "PUID: \"99\"", "PGID: \"100\"", "healthcheck:", "restart: unless-stopped"):
+            self.assertIn(needle, text, needle)
+        try:
+            import yaml
+        except Exception:
+            self.skipTest("PyYAML not installed")
+        doc = yaml.safe_load(text)
+        svc = doc["services"]["eulerquest"]
+        self.assertEqual(svc["image"], "ghcr.io/kduchrow/eulerquest:latest")
+        self.assertEqual(svc["ports"], ["8488:8488"])
+        self.assertIn("EULERQUEST_ADMIN_USERS", svc["environment"])
+        with open(os.path.join(ROOT, "docs", "INSTALL.md"), encoding="utf-8") as fh:
+            install = fh.read()
+        self.assertIn("unraid/docker-compose.yml", install)
+        self.assertIn("Compose Manager", install)
+
     def test_ci_builds_arm64_too(self):
         with open(os.path.join(ROOT, ".github", "workflows", "docker.yml"), encoding="utf-8") as fh:
             wf = fh.read()

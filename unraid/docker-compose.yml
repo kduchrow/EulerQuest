@@ -1,0 +1,45 @@
+# EulerQuest on Unraid — Docker Compose stack
+#
+# Use with the "Compose Manager" plugin (Apps → Compose Manager → Add New Stack →
+# "Compose" editor) or from a shell:
+#
+#   mkdir -p /boot/compose/eulerquest && cp unraid/docker-compose.yml /boot/compose/eulerquest/compose.yml
+#   cd /boot/compose/eulerquest && docker compose up -d
+#
+# Adjust the highlighted values: appdata path, node name/URL, admin usernames.
+# The project's public relay wss://relay.eulerquest.de is preconfigured.
+services:
+  eulerquest:
+    image: ghcr.io/kduchrow/eulerquest:latest
+    container_name: eulerquest
+    restart: unless-stopped
+    ports:
+      - "8488:8488"
+    environment:
+      # EULERQUEST_* is the new prefix (legacy MATHQUEST_* still works — both are aliased).
+      EULERQUEST_PORT: "8488"
+      EULERQUEST_DB: /data/mathquest.db
+      EULERQUEST_DATA_DIR: /data
+      # Server identity in the leaderboard / federated friends list
+      EULERQUEST_NODE_NAME: "EulerQuest"
+      EULERQUEST_NODE_URL: "https://eulerquest.de"
+      # Public relay for federation without a public IP (empty = relay off)
+      EULERQUEST_RELAY_URL: "wss://relay.eulerquest.de"
+      # Comma separated usernames that get the admin page (/static/admin.html)
+      EULERQUEST_ADMIN_USERS: "admin"
+      TZ: Europe/Berlin
+      # Unraid appdata ownership (nobody:users); the entrypoint chowns /data then drops privileges
+      PUID: "99"
+      PGID: "100"
+    volumes:
+      - /mnt/user/appdata/eulerquest:/data
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8488/api/v1/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

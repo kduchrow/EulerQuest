@@ -88,9 +88,27 @@ The image is published for `linux/amd64` and `linux/arm64`.
 Import the template `unraid/eulerquest.xml` (Community Applications → *Template URL*:
 `https://raw.githubusercontent.com/kduchrow/EulerQuest/main/unraid/eulerquest.xml`), or add the
 container manually from the same image. Set the appdata path (default
-`/mnt/user/appdata/eulerquest`), port `8488` and optionally `MATHQUEST_NODE_NAME` /
-`MATHQUEST_NODE_URL`. The entrypoint chowns the appdata directory to `PUID`/`PGID` (99:100 on
+`/mnt/user/appdata/eulerquest`), port `8488` and optionally `EULERQUEST_NODE_NAME` /
+`EULERQUEST_NODE_URL`. The entrypoint chowns the appdata directory to `PUID`/`PGID` (99:100 on
 Unraid) before dropping privileges.
+
+### Unraid with Docker Compose (Compose Manager plugin)
+
+A ready stack lives at [`unraid/docker-compose.yml`](../unraid/docker-compose.yml) — it uses the
+published `ghcr.io/kduchrow/eulerquest:latest` image (multi-arch), the appdata path
+`/mnt/user/appdata/eulerquest` and the public relay `wss://relay.eulerquest.de`:
+
+1. Install **Compose Manager** (Community Applications), then **Add New Stack** → name `eulerquest`.
+2. Open the **Compose** editor and paste the contents of `unraid/docker-compose.yml`
+   (or copy it to `/boot/compose/eulerquest/compose.yml`).
+3. Adjust `EULERQUEST_NODE_NAME`, `EULERQUEST_NODE_URL` and `EULERQUEST_ADMIN_USERS` (your Unraid
+   usernames, comma separated), then **Compose Up**.
+4. Open `http://<unraid-ip>:8488/` and register the first account. Updates: **Update** in Compose
+   Manager (or `docker compose pull && docker compose up -d` in the stack directory).
+
+To move an existing instance: stop the old container, copy `mathquest.db` (and `backups/`) from the
+old appdata directory into `/mnt/user/appdata/eulerquest/`, then start the stack. Keep
+`EULERQUEST_NODE_ID`/the database file so the server ID and federation stay the same.
 
 ## Plain Python
 
