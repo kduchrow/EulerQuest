@@ -1,0 +1,39 @@
+name: MathQuest
+version: "0.16.0"
+slug: mathquest
+description: Gamified, self-hosted math trainer — daily units, XP, streak, federated highscore and the seed-grown Geometrium
+url: https://github.com/kduchrow/MathQuest
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8488
+ingress_entry: /
+panel_icon: mdi:owl
+panel_title: MathQuest
+ports:
+  "8488/tcp": 8488
+ports_description:
+  "8488/tcp": Web UI + API (direct access, needed for PWA install on phones)
+options:
+  node_name: MathQuest
+  node_url: ""
+  admin_users: ""
+  timezone: Europe/Berlin
+  bridge_key: ""
+  wolfram_app_id: ""
+schema:
+  node_name: str
+  node_url: url?
+  admin_users: str?
+  timezone: tz?
+  bridge_key: password?
+  wolfram_app_id: str?
+environment:
+  MATHQUEST_PORT: "8488"
+  MATHQUEST_DB: /data/mathquest.db
+  MATHQUEST_DATA_DIR: /data
+  MATHQUEST_MATRIX_ENABLED: "0"

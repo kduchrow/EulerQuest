@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, le
                mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.15.0"
+SERVER_VERSION = "0.16.0"
 
 
 class _RateLimiter:
@@ -145,7 +145,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        # SAMEORIGIN so the Home Assistant ingress panel can embed the app in its iframe;
+        # cross-origin framing stays blocked (and CSP frame-ancestors enforces the same).
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
             self.send_header("Cache-Control", "no-cache")
@@ -153,8 +155,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
-            "base-uri 'none'; form-action 'self'",
+            "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'; "
+            "base-uri 'self'; form-action 'self'",
         )
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
@@ -179,6 +181,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError("JSON-Objekt erwartet")
         return data
 
+    def _ingress_base(self):
+        """Base URL for the document: "/" normally, or the ingress prefix behind Home Assistant."""
+        raw = (self.headers.get("X-Ingress-Path") or "").strip()
+        if not raw or len(raw) > 200 or not raw.startswith("/"):
+            return "/"
+        if ".." in raw or "//" in raw or not re.match(r"^/[A-Za-z0-9_\-/]*$", raw):
+            return "/"
+        return raw.rstrip("/") + "/"
+
     def _static(self, rel_path):
         rel_path = rel_path.lstrip("/") or "index.html"
         full = os.path.realpath(os.path.join(STATIC_DIR, rel_path))
@@ -187,6 +198,10 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         with open(full, "rb") as fh:
             data = fh.read()
+        if ctype == "text/html":
+            # The web UI uses relative URLs; <base> pins them to "/" or to the ingress prefix.
+            base = self._ingress_base()
+            data = data.replace(b"<head>", b'<head>\n<base href="' + base.encode("utf-8") + b'">', 1)
         self._send(200, data, ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
 
     # ---------------------------------------------------------------- verbs

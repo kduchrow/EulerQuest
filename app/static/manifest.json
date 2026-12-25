@@ -1,28 +1,74 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "MathQuest – 3 Einheiten am Tag",
   "short_name": "MathQuest",
   "description": "Gamified math trainer: 3 units a day, points, streak, federated highscore.",
   "lang": "de",
   "dir": "ltr",
-  "start_url": "/?source=pwa",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "portrait-primary",
   "background_color": "#0f0d1a",
   "theme_color": "#0f0d1a",
-  "categories": ["education", "games"],
+  "categories": [
+    "education",
+    "games"
+  ],
   "icons": [
-    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-    {"src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
-    {"src": "/static/euler.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+    {
+      "src": "static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "static/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "static/euler.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ],
   "shortcuts": [
-    {"name": "Heute üben", "short_name": "Heute", "url": "/?action=today",
-     "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
-    {"name": "Highscore", "short_name": "Highscore", "url": "/?action=highscore",
-     "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"}]}
+    {
+      "name": "Heute üben",
+      "short_name": "Heute",
+      "url": "./?action=today",
+      "icons": [
+        {
+          "src": "static/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Highscore",
+      "short_name": "Highscore",
+      "url": "./?action=highscore",
+      "icons": [
+        {
+          "src": "static/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }
