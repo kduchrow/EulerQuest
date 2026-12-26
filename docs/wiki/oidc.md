@@ -141,6 +141,45 @@ How the role takes effect:
 - Without `EULERQUEST_OIDC_ADMIN_ROLE` (or with OIDC off) role claims in the ID token are stored
   but never grant anything.
 
+## Admin page: mapping & migration
+
+The admin page (`/static/admin.html`, visible to admins from `EULERQUEST_ADMIN_USERS` or a
+provider role) has a **🔐 Single Sign-on (OIDC)** section:
+
+- shows whether OIDC is on, the issuer, the configured admin role(s) and every linked account
+  (username, provider subject, stored roles, link date) — no secrets;
+- **Zuordnen**: maps an existing local account directly to a provider subject (the provider's
+  user id, e.g. the Zitadel user id from the console). This is the migration path for instances
+  that already have accounts: no new account is created, the old one keeps its points, streak,
+  receipts and password;
+- **Link-URL erzeugen**: creates a single-use link (2 minutes) for a username. The user opens it
+  in the browser and signs in at the provider — the account is linked without the admin needing
+  the subject id;
+- **Trennen**: removes the link of an account (password login keeps working; a role-derived admin
+  loses admin rights immediately).
+
+Admin API (all admin-only, all audited):
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/v1/admin/oidc` | – | `{enabled, issuer, label, admin_roles, identities: [{username, user_id, subject, roles, created_at}]}` |
+| POST | `/api/v1/admin/oidc/link` | `{username, subject}` | `{username, user_id, subject}` — conflicts (subject bound elsewhere, account already linked) → 400 |
+| POST | `/api/v1/admin/oidc/unlink` | `{username}` | `{username, removed}` |
+| POST | `/api/v1/admin/oidc/link-url` | `{username}` | `{username, url}` (single-use, 2 min) |
+
+### Migration path for an existing instance
+
+1. Upgrade the image — nothing to run by hand: `oidc.ensure_schema()` creates the OIDC tables and
+   adds the new columns (`oidc_pending.mode`/`user_id`, `oidc_identities.roles`) on first start;
+   existing users, passwords, points and receipts are untouched (covered by
+   `tests/test_oidc.py::test_migration_from_pre_oidc_database`).
+2. Leave OIDC unconfigured → the instance behaves exactly as before (password login only).
+3. Configure the provider (`EULERQUEST_OIDC_*`), optionally `EULERQUEST_OIDC_ADMIN_ROLE`.
+4. Map existing accounts: users link themselves (Konto → Single Sign-on), or the admin uses
+   **Zuordnen** / **Link-URL erzeugen** on the admin page. Unmapped users keep signing in with
+   their password; a provider login with an unmapped subject creates a new account (unless
+   `EULERQUEST_OIDC_AUTO_PROVISION=0`).
+
 ## Endpoints
 
 | Method | Path | Purpose |

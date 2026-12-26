@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, i1
                mistakes, oidc, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.21.0"
+SERVER_VERSION = "0.22.0"
 
 
 class _RateLimiter:
@@ -468,6 +468,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"enabled": not engine.federation_private()})
+            if path == "/api/v1/admin/oidc":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, oidc.admin_status())
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -740,6 +745,41 @@ class Handler(BaseHTTPRequestHandler):
                 info = ops.create_backup()
                 ops.audit(user, "backup.create", info["name"])
                 return self._send(200, {"backup": info, "backups": ops.list_backups()})
+            if path == "/api/v1/admin/oidc/link":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                res = oidc.admin_link(_text(body.get("username"), 64, coerce=False),
+                                      _text(body.get("subject"), 200, coerce=False))
+                ops.audit(user, "admin.oidc.link", res["username"])
+                return self._send(200, res)
+            if path == "/api/v1/admin/oidc/unlink":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                name = _text(body.get("username"), 64, coerce=False).strip().lower()
+                target = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (name,))
+                if not target:
+                    raise ValueError("Benutzer nicht gefunden")
+                removed = oidc.unlink(target["id"])
+                ops.audit(user, "admin.oidc.unlink", "%s removed=%d" % (target["username"], removed))
+                return self._send(200, {"username": target["username"], "removed": removed})
+            if path == "/api/v1/admin/oidc/link-url":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                name = _text(body.get("username"), 64, coerce=False).strip().lower()
+                target = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (name,))
+                if not target:
+                    raise ValueError("Benutzer nicht gefunden")
+                token = oidc.create_link_token(target["id"])
+                ops.audit(user, "admin.oidc.link_url", target["username"])
+                return self._send(200, {"username": target["username"],
+                                        "url": "auth/oidc/login?link=" + urllib.parse.quote(token, safe="")})
             if path == "/api/v1/admin/federation":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):

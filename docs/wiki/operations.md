@@ -7,7 +7,8 @@ Admin page, rate limits, health checks, backups and watchdogs.
 Maintenance actions are exposed as **MCP admin tools** instead of open HTTP endpoints. They only
 appear in `tools/list` and only execute when the authenticated account's username is listed in
 `MATHQUEST_ADMIN_USERS` (comma separated, case-insensitive) and — with OIDC enabled — a provider
-role configured via `EULERQUEST_OIDC_ADMIN_ROLE` (see [OpenID Connect login](oidc.md)). With the variable unset, no admin
+role configured via `EULERQUEST_OIDC_ADMIN_ROLE` (see [OpenID Connect login](oidc.md); the admin
+page then also has a **Single Sign-on** section to map/unmap accounts). With the variable unset, no admin
 tool exists at all — a regular player key cannot even see them.
 
 | Tool | What it does |

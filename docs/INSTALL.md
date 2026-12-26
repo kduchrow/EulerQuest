@@ -168,8 +168,9 @@ redirect URIs need `devMode=true` on the provider app (or put the instance behin
 login screen then shows an SSO button; first sign-in creates a local account from the provider
 username. Existing password accounts can be linked from **Konto → Single Sign-on**. Admins can come
 from `EULERQUEST_ADMIN_USERS` (usernames) or from a provider role (`EULERQUEST_OIDC_ADMIN_ROLE`,
-e.g. the Zitadel project role `eulerquest_admin`). Details, flow and limits:
-[wiki: OpenID Connect login](wiki/oidc.md).
+e.g. the Zitadel project role `eulerquest_admin`). The admin page has a **Single Sign-on** section
+to map existing accounts to provider identities (by subject or via a one-time link URL). Details,
+flow and limits: [wiki: OpenID Connect login](wiki/oidc.md).
 
 ## Backups and updates
 

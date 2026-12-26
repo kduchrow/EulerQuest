@@ -108,6 +108,7 @@ _refresh_lock = threading.Lock()
 _refresh_attempts = {}
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$")
 _USER_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
+_SUBJECT_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,200}$")
 
 
 def ensure_schema():
@@ -589,6 +590,47 @@ def unlink(user_id):
     cur = db.execute("DELETE FROM oidc_identities WHERE issuer=? AND user_id=?",
                      (config()["issuer"], user_id))
     return int(cur.rowcount or 0)
+
+
+def admin_status():
+    """OIDC summary for the admin page (never includes secrets)."""
+    cfg = config()
+    if not cfg:
+        return {"enabled": False, "issuer": "", "label": "", "admin_roles": [], "identities": []}
+    rows = db.query(
+        "SELECT i.subject, i.user_id, i.roles, i.created_at, u.username FROM oidc_identities i "
+        "JOIN users u ON u.id=i.user_id WHERE i.issuer=? ORDER BY u.username",
+        (cfg["issuer"],),
+    )
+    identities = [{
+        "username": row["username"],
+        "user_id": row["user_id"],
+        "subject": row["subject"],
+        "roles": [role for role in (row["roles"] or "").split(",") if role],
+        "created_at": row["created_at"],
+    } for row in rows]
+    return {"enabled": True, "issuer": cfg["issuer"], "label": cfg["label"],
+            "admin_roles": cfg["admin_roles"], "identities": identities}
+
+
+def admin_link(username, subject):
+    """Admin-side mapping: bind a provider subject to an existing local account.
+
+    Migration path for instances that already have accounts: the admin copies the
+    provider's user id (e.g. Zitadel user id) and maps it to the local username.
+    """
+    cfg = config()
+    if not cfg:
+        raise ValueError("OIDC ist nicht konfiguriert")
+    subject = (subject or "").strip() if isinstance(subject, str) else ""
+    if not subject or not _SUBJECT_RE.match(subject):
+        raise ValueError("Provider-Subject ungültig (1–200 Zeichen, Buchstaben/Ziffern/._:@-)")
+    name = (username or "").strip().lower() if isinstance(username, str) else ""
+    user = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (name,))
+    if not user:
+        raise ValueError("Benutzer nicht gefunden")
+    link_identity(cfg, {"sub": subject}, user["id"])
+    return {"username": user["username"], "user_id": user["id"], "subject": subject}
 
 
 def resolve_user(cfg, claims, access_token=None):

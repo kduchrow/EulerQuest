@@ -17,6 +17,10 @@ MCP API key `mqk_…`).
 | GET | `/api/v1/account/oidc` | logged in: `{oidc: {enabled, linked, label}}` (admins from provider roles: see [OIDC](oidc.md)) |
 | POST | `/api/v1/account/oidc/link` | logged in: `{url}` to start linking this account with the provider |
 | POST | `/api/v1/account/oidc/unlink` | logged in: remove the provider link `{linked: false, removed}` |
+| GET | `/api/v1/admin/oidc` | admin only: OIDC status + linked identities (see [OIDC](oidc.md)) |
+| POST | `/api/v1/admin/oidc/link` | admin only: `{username, subject}` — map an existing account to a provider subject |
+| POST | `/api/v1/admin/oidc/unlink` | admin only: `{username}` — remove a mapping |
+| POST | `/api/v1/admin/oidc/link-url` | admin only: `{username}` → `{url}` single-use link for that user |
 | GET | `/api/v1/me` | points, streak, levels, accuracy |
 | GET | `/api/v1/daily` | today's 3 units incl. open tasks |
 | POST | `/api/v1/answer` | `{lesson_id, answer}` or `{lesson_id, seq, answer}` |

@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -773,6 +774,153 @@ class OidcTests(unittest.TestCase):
         status, _ = self._json_request("POST", "/api/v1/account/oidc/unlink", {}, token=token)
         self.assertEqual(status, 200)
         self.assertFalse(self._admin_me(token))
+
+    # ---------------------------------------------------------------- admin page: mapping & migration
+
+    def _make_admin(self, username="oidc-boss"):
+        token, uid = self._register_local(username)
+        os.environ["MATHQUEST_ADMIN_USERS"] = username
+        return token, uid
+
+    def test_admin_oidc_endpoints_require_admin(self):
+        token, _ = self._register_local("oidc-nobody")
+        for method, path, body in (("GET", "/api/v1/admin/oidc", None),
+                                   ("POST", "/api/v1/admin/oidc/link", {"username": "x", "subject": "s"}),
+                                   ("POST", "/api/v1/admin/oidc/unlink", {"username": "x"}),
+                                   ("POST", "/api/v1/admin/oidc/link-url", {"username": "x"})):
+            status, _ = self._json_request(method, path, body, token=token)
+            self.assertEqual(status, 403, path)
+        admin_token, _ = self._make_admin("oidc-boss")
+        status, data = self._json_request("GET", "/api/v1/admin/oidc", token=admin_token)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["enabled"])
+        self.assertEqual(data["issuer"], self.issuer)
+        self.assertIsInstance(data["identities"], list)
+        self.assertNotIn("secret", json.dumps(data).lower())
+
+    def test_admin_maps_existing_account_by_subject(self):
+        admin_token, _ = self._make_admin("oidc-boss2")
+        _, mapped_id = self._register_local("mapped-user")
+        status, data = self._json_request("POST", "/api/v1/admin/oidc/link",
+                                          {"username": "mapped-user", "subject": "sub-admin-map"}, token=admin_token)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["username"], "mapped-user")
+        status, data = self._json_request("GET", "/api/v1/admin/oidc", token=admin_token)
+        self.assertIn("mapped-user", [i["username"] for i in data["identities"]])
+        # the provider login with that subject now lands in the mapped account
+        _, user, _ = self._login(sub="sub-admin-map", username="ignored-name")
+        self.assertEqual(int(user["id"]), mapped_id)
+        self.assertEqual(user["username"], "mapped-user")
+        # conflicts and bad input are refused
+        _, other_id = self._register_local("other-user")
+        status, _ = self._json_request("POST", "/api/v1/admin/oidc/link",
+                                       {"username": "other-user", "subject": "sub-admin-map"}, token=admin_token)
+        self.assertEqual(status, 400)
+        status, _ = self._json_request("POST", "/api/v1/admin/oidc/link",
+                                       {"username": "mapped-user", "subject": "sub-second"}, token=admin_token)
+        self.assertEqual(status, 400)
+        status, _ = self._json_request("POST", "/api/v1/admin/oidc/link",
+                                       {"username": "mapped-user", "subject": "bad subject with spaces"}, token=admin_token)
+        self.assertEqual(status, 400)
+        status, _ = self._json_request("POST", "/api/v1/admin/oidc/link",
+                                       {"username": "ghost", "subject": "sub-ghost"}, token=admin_token)
+        self.assertEqual(status, 400)
+        self.assertIsNone(db.one("SELECT * FROM oidc_identities WHERE user_id=?", (other_id,)))
+
+    def test_admin_link_url_and_unlink(self):
+        admin_token, _ = self._make_admin("oidc-boss3")
+        _, target_id = self._register_local("target-user")
+        status, data = self._json_request("POST", "/api/v1/admin/oidc/link-url",
+                                          {"username": "target-user"}, token=admin_token)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["url"].startswith("auth/oidc/login?link="))
+        link_token = urllib.parse.parse_qs(urllib.parse.urlsplit(data["url"]).query)["link"][0]
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=" + urllib.parse.quote(link_token), follow=False)
+        self.assertEqual(status, 302)
+        location = headers.get("Location") or headers.get("location")
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(location).query).items()}
+        pending = db.one("SELECT * FROM oidc_pending WHERE state=?", (params["state"],))
+        self.assertEqual(pending["mode"], "link")
+        self.assertEqual(int(pending["user_id"]), target_id)
+        self.assertEqual(self._finish_provider_callback(params, "sub-target"), "/#oidc_linked=1")
+        identity = db.one("SELECT * FROM oidc_identities WHERE subject=?", ("sub-target",))
+        self.assertEqual(int(identity["user_id"]), target_id)
+        # admin unlink removes it again
+        status, data = self._json_request("POST", "/api/v1/admin/oidc/unlink",
+                                          {"username": "target-user"}, token=admin_token)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["removed"], 1)
+        self.assertIsNone(db.one("SELECT * FROM oidc_identities WHERE user_id=?", (target_id,)))
+        status, data = self._json_request("POST", "/api/v1/admin/oidc/unlink",
+                                          {"username": "ghost"}, token=admin_token)
+        self.assertEqual(status, 400)
+
+    def test_migration_from_pre_oidc_database(self):
+        """An instance upgraded from 0.18/0.19 keeps its data and gets the new columns/tables."""
+        old_db = os.path.join(tempfile.mkdtemp(prefix="mqold-"), "old.db")
+        con = sqlite3.connect(old_db)
+        con.executescript("""
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL,
+                pw_hash TEXT, pw_salt TEXT, matrix_user TEXT UNIQUE, matrix_room TEXT,
+                points INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0, last_streak_day TEXT,
+                level_warmup INTEGER NOT NULL DEFAULT 2, level_equation INTEGER NOT NULL DEFAULT 2,
+                level_challenge INTEGER NOT NULL DEFAULT 2, next_warmup INTEGER NOT NULL DEFAULT 2,
+                next_equation INTEGER NOT NULL DEFAULT 2, next_challenge INTEGER NOT NULL DEFAULT 2,
+                notify_hour INTEGER NOT NULL DEFAULT 8, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE oidc_pending (
+                state TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE oidc_identities (
+                issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+            );
+            INSERT INTO users(username, created_at) VALUES('olduser', 1);
+            INSERT INTO oidc_pending VALUES('oldstate', 'n', 'v', 'http://x/auth/oidc/callback', 1);
+            INSERT INTO oidc_identities VALUES('https://idp.example', 'oldsub', 1, 1);
+        """)
+        con.commit()
+        con.close()
+        original = db.DB_PATH
+        try:
+            db.DB_PATH = old_db
+            if hasattr(db._local, "conn"):
+                del db._local.conn
+            db.init_db()
+            pending_cols = {r["name"] for r in db.connect().execute("PRAGMA table_info(oidc_pending)").fetchall()}
+            self.assertTrue({"mode", "user_id"} <= pending_cols, pending_cols)
+            ident_cols = {r["name"] for r in db.connect().execute("PRAGMA table_info(oidc_identities)").fetchall()}
+            self.assertIn("roles", ident_cols)
+            tables = {r["name"] for r in db.connect().execute(
+                "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            self.assertIn("oidc_link_tokens", tables)
+            # old rows survive with defaults
+            pending = db.one("SELECT * FROM oidc_pending WHERE state='oldstate'")
+            self.assertEqual(pending["mode"], "login")
+            self.assertIsNone(pending["user_id"])
+            ident = db.one("SELECT * FROM oidc_identities WHERE subject='oldsub'")
+            self.assertEqual(ident["roles"], "")
+            self.assertEqual(int(ident["user_id"]), 1)
+            self.assertEqual(db.one("SELECT username FROM users WHERE id=1")["username"], "olduser")
+            # a second init (every start) is idempotent
+            db.init_db()
+            # the migrated instance can link and resolve roles
+            oidc.link_identity(oidc.config(), {"sub": "newsub"}, 1)
+            self.assertIsNotNone(db.one("SELECT * FROM oidc_identities WHERE subject='newsub'"))
+        finally:
+            db.DB_PATH = original
+            if hasattr(db._local, "conn"):
+                del db._local.conn
+
+    def test_admin_page_has_oidc_section(self):
+        with open(os.path.join(ROOT, "app", "static", "admin.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        for marker in ('id="oidcCard"', "loadOidc()", '"/admin/oidc"', '"/admin/oidc/link"',
+                       '"/admin/oidc/unlink"', '"/admin/oidc/link-url"', "oidcAdminLink()", "oidcLinkUrl()"):
+            self.assertIn(marker, html, marker)
 
     def test_frontend_markers(self):
         with open(os.path.join(ROOT, "app", "static", "index.html"), encoding="utf-8") as fh:

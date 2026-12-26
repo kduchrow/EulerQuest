@@ -36,6 +36,28 @@
       <div id="adminUsers"></div>
     </div>
 
+    <div class="card adminsec" id="oidcCard">
+      <div class="lesson-head">
+        <h2>🔐 Single Sign-on (OIDC)</h2>
+        <button class="ghost small" onclick="loadOidc()">Aktualisieren</button>
+      </div>
+      <p class="muted" style="font-size:13px" id="oidcState">Lade…</p>
+      <div id="oidcIdentities"></div>
+      <div class="row" style="align-items:center;margin-top:10px;flex-wrap:wrap">
+        <input id="oidcMapUser" type="text" placeholder="Benutzername (lokal)">
+        <input id="oidcMapSubject" type="text" placeholder="Provider-Subject (z. B. Zitadel User-ID)">
+        <button class="small" onclick="oidcAdminLink()">Zuordnen</button>
+        <button class="ghost small" onclick="oidcLinkUrl()">Link-URL erzeugen</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:4px">
+        Zuordnen: bestehendes lokales Konto direkt mit der Provider-Identität verknüpfen (Subject = Benutzer-ID beim Provider, z. B. in der Zitadel-Konsole). Link-URL: der Nutzer öffnet den Link und meldet sich beim Provider an – danach ist das Konto verknüpft.
+      </div>
+      <div id="oidcMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
+      <div id="oidcLinkUrlBox" class="hidden" style="margin-top:6px">
+        <input id="oidcLinkUrlInput" type="text" readonly onclick="this.select()" style="width:100%;font-size:12px">
+      </div>
+    </div>
+
     <div class="card adminsec">
       <h2>🔎 Verifikation</h2>
       <p class="muted" style="font-size:13px">Offene Belege (pending) werden automatisch alle 30 Minuten erneut an alle Server geschickt. Nach 64 erfolglosen Versuchen steht ein Beleg hier als „festgefahren“.</p>
@@ -151,6 +173,7 @@ async function boot() {
     loadVerify();
     loadFriends();
     loadRelay();
+    loadOidc();
   } catch (e) {
     $("deniedMsg").textContent = "Konnte nicht prüfen, ob du Admin bist: " + e.message;
   }
@@ -183,6 +206,7 @@ async function loadAdmin() {
   });
   loadBackups();
   loadAudit();
+  loadOidc();
 }
 
 async function loadBackups() {
@@ -546,6 +570,70 @@ async function pollRelayConnected(tries) {
   } catch (e) { /* keep last state */ }
   renderRelayCard();
   if (!(RELAY && RELAY.connected)) pollRelayConnected(tries - 1);
+}
+
+// ---------------------------------------------------------------- Single sign-on (OIDC)
+async function loadOidc() {
+  const card = $("oidcCard");
+  if (!card) return;
+  try {
+    const d = await api("/admin/oidc");
+    if (!d.enabled) {
+      $("oidcState").textContent = "OIDC ist aus (EULERQUEST_OIDC_ISSUER / EULERQUEST_OIDC_CLIENT_ID nicht gesetzt).";
+      $("oidcIdentities").innerHTML = "";
+      return;
+    }
+    const roles = (d.admin_roles || []).join(", ");
+    $("oidcState").textContent = "Provider: " + d.issuer +
+      (roles ? " · Admin-Rolle(n): " + roles : " · keine Admin-Rolle konfiguriert") +
+      " · verknüpfte Konten: " + (d.identities || []).length;
+    $("oidcIdentities").innerHTML = (d.identities || []).map(i => {
+      const safe = escapeHtml(i.username);
+      const roleTxt = (i.roles || []).length ? escapeHtml(i.roles.join(", ")) : "–";
+      return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--line)">
+        <b>${safe}</b>
+        <code style="font-size:12px">${escapeHtml(i.subject)}</code>
+        <span class="muted" style="font-size:13px">Rollen: ${roleTxt} · seit ${new Date(i.created_at * 1000).toLocaleDateString("de-DE")}</span>
+        <button class="ghost small" data-oidc-unlink="${safe}" style="margin-left:auto">Trennen</button>
+      </div>`;
+    }).join("") || `<div class="muted" style="font-size:13px">Noch keine Konten mit Single Sign-on verknüpft.</div>`;
+    $("oidcIdentities").querySelectorAll("button[data-oidc-unlink]").forEach((b) => {
+      b.onclick = () => oidcAdminUnlink(b.dataset.oidcUnlink);
+    });
+  } catch (e) {
+    $("oidcState").textContent = "OIDC-Status nicht ladbar: " + e.message;
+  }
+}
+
+async function oidcAdminLink() {
+  const username = $("oidcMapUser").value.trim();
+  const subject = $("oidcMapSubject").value.trim();
+  $("oidcMsg").textContent = "";
+  try {
+    const res = await api("/admin/oidc/link", { method: "POST", body: JSON.stringify({ username, subject }) });
+    $("oidcMsg").textContent = "✓ " + res.username + " ist jetzt mit " + res.subject + " verknüpft.";
+    $("oidcMapSubject").value = "";
+    loadOidc();
+  } catch (e) { $("oidcMsg").textContent = e.message; }
+}
+
+async function oidcAdminUnlink(username) {
+  try {
+    const res = await api("/admin/oidc/unlink", { method: "POST", body: JSON.stringify({ username }) });
+    $("oidcMsg").textContent = res.removed ? "✓ Verknüpfung von " + res.username + " getrennt." : "Keine Verknüpfung gefunden.";
+    loadOidc();
+  } catch (e) { $("oidcMsg").textContent = e.message; }
+}
+
+async function oidcLinkUrl() {
+  const username = $("oidcMapUser").value.trim();
+  $("oidcMsg").textContent = "";
+  try {
+    const res = await api("/admin/oidc/link-url", { method: "POST", body: JSON.stringify({ username }) });
+    $("oidcLinkUrlInput").value = new URL(res.url, document.baseURI).href;
+    $("oidcLinkUrlBox").classList.remove("hidden");
+    $("oidcMsg").textContent = "Link für " + res.username + " erzeugt (2 Minuten gültig, einmal verwendbar).";
+  } catch (e) { $("oidcMsg").textContent = e.message; $("oidcLinkUrlBox").classList.add("hidden"); }
 }
 
 boot();
