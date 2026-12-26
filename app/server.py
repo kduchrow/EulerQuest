@@ -14,7 +14,7 @@ from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, i1
                mistakes, oidc, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.20.0"
+SERVER_VERSION = "0.21.0"
 
 
 class _RateLimiter:
@@ -418,7 +418,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"users": admin.list_users(),
-                                        "admin_users": sorted(admin.admin_usernames())})
+                                        "admin_users": sorted(set(admin.admin_usernames())
+                                                              | set(oidc.role_admin_usernames())),
+                                        "oidc_admin_users": oidc.role_admin_usernames()})
             if path == "/api/v1/validators":
                 _user_from_request(self)
                 return self._send(200, {"validators": engine.validators(), "credit_daily_cap": ledger.CREDIT_DAILY_CAP})

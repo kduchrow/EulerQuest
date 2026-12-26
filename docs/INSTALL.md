@@ -132,6 +132,7 @@ unit of your choice. Open `http://localhost:8488/`.
    `{"username": "...", "password": "..."}`). The first account owns the instance.
 2. **Admins:** usernames listed in `MATHQUEST_ADMIN_USERS` (add-on option `admin_users`) see
    the admin page (`/static/admin.html`) and may manage users, friends, backups and federation.
+   With OIDC enabled, a provider role can grant admin as well (`EULERQUEST_OIDC_ADMIN_ROLE`).
    For a protected admin account see `MATHQUEST_ADMIN_BOOTSTRAP` in the README.
 3. **Install as an app (PWA):** open the instance over HTTPS (or `localhost`), then use the
    browser menu → "Add to home screen" / "Install app". Under Home Assistant ingress use the
@@ -160,12 +161,15 @@ EulerQuest can delegate login to an OpenID Provider such as Zitadel or Keycloak.
 | `EULERQUEST_OIDC_SCOPES` | default `openid profile email` |
 | `EULERQUEST_OIDC_REDIRECT_URI` | optional fixed callback URL (default derived from the request Host) |
 | `EULERQUEST_OIDC_AUTO_PROVISION` | `0` = only already linked accounts may sign in |
+| `EULERQUEST_OIDC_ADMIN_ROLE` | optional: provider role key(s) that grant admin, e.g. `eulerquest_admin` |
 
 Register the callback URI `http://<host>:8488/auth/oidc/callback` at the provider; plain-HTTP
 redirect URIs need `devMode=true` on the provider app (or put the instance behind HTTPS). The
 login screen then shows an SSO button; first sign-in creates a local account from the provider
-username. Existing password accounts can be linked from **Konto → Single Sign-on**. Details, flow
-and limits: [wiki: OpenID Connect login](wiki/oidc.md).
+username. Existing password accounts can be linked from **Konto → Single Sign-on**. Admins can come
+from `EULERQUEST_ADMIN_USERS` (usernames) or from a provider role (`EULERQUEST_OIDC_ADMIN_ROLE`,
+e.g. the Zitadel project role `eulerquest_admin`). Details, flow and limits:
+[wiki: OpenID Connect login](wiki/oidc.md).
 
 ## Backups and updates
 

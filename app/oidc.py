@@ -26,6 +26,10 @@ Configuration (OIDC stays off unless ISSUER and CLIENT_ID are set):
     EULERQUEST_OIDC_REDIRECT_URI      optional fixed callback URL; default is
                                       <scheme>://<Host>/auth/oidc/callback
     EULERQUEST_OIDC_AUTO_PROVISION    "0" = only existing linked accounts may sign in
+    EULERQUEST_OIDC_ADMIN_ROLE        comma separated provider role keys that grant
+                                      EulerQuest admin (e.g. "eulerquest_admin"); the
+                                      role scope is requested and the claim is stored
+                                      on the identity at every login
 
 Security rules:
 
@@ -63,6 +67,8 @@ DISCOVERY_TTL = 86400
 JWKS_TTL = 86400
 JWKS_MIN_REFRESH = 60
 DEFAULT_SCOPES = "openid profile email"
+ROLE_SCOPE = "urn:zitadel:iam:org:project:roles"
+ROLE_CLAIM = "urn:zitadel:iam:org:project:roles"
 HTTP_TIMEOUT = 10
 MAX_BODY = 1_000_000
 
@@ -86,6 +92,7 @@ CREATE TABLE IF NOT EXISTS oidc_identities (
     subject TEXT NOT NULL,
     user_id INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
+    roles TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (issuer, subject)
 );
 CREATE TABLE IF NOT EXISTS oidc_codes (
@@ -111,6 +118,9 @@ def ensure_schema():
         conn.execute("ALTER TABLE oidc_pending ADD COLUMN mode TEXT NOT NULL DEFAULT 'login'")
     if "user_id" not in cols:
         conn.execute("ALTER TABLE oidc_pending ADD COLUMN user_id INTEGER")
+    icols = {row["name"] for row in conn.execute("PRAGMA table_info(oidc_identities)").fetchall()}
+    if "roles" not in icols:
+        conn.execute("ALTER TABLE oidc_identities ADD COLUMN roles TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 
@@ -125,14 +135,22 @@ def config():
     if not issuer.startswith(("https://", "http://")):
         return None
     auto = (os.environ.get("EULERQUEST_OIDC_AUTO_PROVISION") or "1").strip().lower()
+    admin_roles = sorted({
+        role.strip() for role in (os.environ.get("EULERQUEST_OIDC_ADMIN_ROLE") or "").split(",")
+        if role.strip()
+    })
+    scopes = (os.environ.get("EULERQUEST_OIDC_SCOPES") or DEFAULT_SCOPES).strip()
+    if admin_roles and ROLE_SCOPE not in scopes.split():
+        scopes = (scopes + " " + ROLE_SCOPE).strip()
     return {
         "issuer": issuer,
         "client_id": client_id,
         "client_secret": (os.environ.get("EULERQUEST_OIDC_CLIENT_SECRET") or "").strip(),
-        "scopes": (os.environ.get("EULERQUEST_OIDC_SCOPES") or DEFAULT_SCOPES).strip(),
+        "scopes": scopes,
         "label": (os.environ.get("EULERQUEST_OIDC_LABEL") or "").strip()[:60],
         "redirect_uri": (os.environ.get("EULERQUEST_OIDC_REDIRECT_URI") or "").strip(),
         "auto_provision": auto not in ("0", "false", "no", "off"),
+        "admin_roles": admin_roles,
     }
 
 
@@ -487,6 +505,59 @@ def account_status(user):
     return {"enabled": True, "linked": linked, "label": cfg["label"]}
 
 
+def _roles_from_claims(claims):
+    """Provider role keys from the ID token's project-roles claim (Zitadel: role -> org map)."""
+    raw = (claims or {}).get(ROLE_CLAIM)
+    roles = set()
+    if isinstance(raw, dict):
+        roles.update(str(key) for key in raw.keys())
+    elif isinstance(raw, list):
+        roles.update(str(item) for item in raw if isinstance(item, (str, int)))
+    return {role.strip() for role in roles if role.strip()}
+
+
+def _store_roles(issuer, subject, roles):
+    try:
+        db.execute(
+            "UPDATE oidc_identities SET roles=? WHERE issuer=? AND subject=?",
+            (",".join(sorted(roles)), issuer, str(subject)),
+        )
+    except Exception:  # noqa: BLE001 - role bookkeeping must not break a login
+        pass
+
+
+def role_admin(user_id, cfg=None):
+    """True when the user's stored provider roles include a configured admin role."""
+    cfg = cfg or config()
+    if not cfg or not cfg.get("admin_roles") or not user_id:
+        return False
+    row = db.one("SELECT roles FROM oidc_identities WHERE issuer=? AND user_id=?",
+                 (cfg["issuer"], user_id))
+    if not row:
+        return False
+    have = {role.strip() for role in (row.get("roles") or "").split(",") if role.strip()}
+    return bool(have & set(cfg["admin_roles"]))
+
+
+def role_admin_usernames():
+    """Usernames that are admin through a provider role (for the admin user list)."""
+    cfg = config()
+    if not cfg or not cfg.get("admin_roles"):
+        return []
+    wanted = set(cfg["admin_roles"])
+    out = []
+    rows = db.query(
+        "SELECT u.username, i.roles FROM oidc_identities i JOIN users u ON u.id=i.user_id "
+        "WHERE i.issuer=? AND u.deleted_at IS NULL",
+        (cfg["issuer"],),
+    )
+    for row in rows:
+        have = {role.strip() for role in (row.get("roles") or "").split(",") if role.strip()}
+        if have & wanted:
+            out.append(row["username"])
+    return sorted(out)
+
+
 def link_identity(cfg, claims, user_id):
     """Bind the verified subject to an existing local account (explicit link flow)."""
     subject = str(claims.get("sub") or "").strip()
@@ -505,8 +576,10 @@ def link_identity(cfg, claims, user_id):
                    (cfg["issuer"], user_id))
     if other:
         raise ValueError("Dieses Konto ist bereits mit einer anderen SSO-Identität verknüpft")
-    db.execute("INSERT INTO oidc_identities(issuer, subject, user_id, created_at) VALUES(?,?,?,?)",
-               (cfg["issuer"], subject, user_id, db.now()))
+    db.execute(
+        "INSERT INTO oidc_identities(issuer, subject, user_id, created_at, roles) VALUES(?,?,?,?,?)",
+        (cfg["issuer"], subject, user_id, db.now(), ",".join(sorted(_roles_from_claims(claims)))),
+    )
 
 
 def unlink(user_id):
@@ -599,9 +672,11 @@ def complete_callback(code, state):
         raise ValueError("OIDC-Token-Antwort ungültig")
     if row.get("mode") == "link":
         link_identity(cfg, claims, int(row["user_id"]))
+        _store_roles(cfg["issuer"], claims.get("sub"), _roles_from_claims(claims))
         linked = db.one("SELECT * FROM users WHERE id=?", (int(row["user_id"]),))
         return "link", None, linked
     user = resolve_user(cfg, claims, tokens.get("access_token") if isinstance(tokens.get("access_token"), str) else None)
+    _store_roles(cfg["issuer"], claims.get("sub"), _roles_from_claims(claims))
     token = auth.issue_token(user["id"])
     one_time = secrets.token_urlsafe(24)
     now = db.now()

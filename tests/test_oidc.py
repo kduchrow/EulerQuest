@@ -174,6 +174,7 @@ class OidcTests(unittest.TestCase):
         self._env = {k: os.environ.get(k) for k in (
             "EULERQUEST_OIDC_ISSUER", "EULERQUEST_OIDC_CLIENT_ID", "EULERQUEST_OIDC_CLIENT_SECRET",
             "EULERQUEST_OIDC_LABEL", "EULERQUEST_OIDC_AUTO_PROVISION", "EULERQUEST_OIDC_REDIRECT_URI",
+            "EULERQUEST_OIDC_ADMIN_ROLE", "EULERQUEST_OIDC_SCOPES",
             "MATHQUEST_ADMIN_USERS",
         )}
         os.environ["EULERQUEST_OIDC_ISSUER"] = self.issuer
@@ -182,6 +183,8 @@ class OidcTests(unittest.TestCase):
         os.environ.pop("EULERQUEST_OIDC_REDIRECT_URI", None)
         os.environ.pop("EULERQUEST_OIDC_LABEL", None)
         os.environ["EULERQUEST_OIDC_AUTO_PROVISION"] = "1"
+        os.environ.pop("EULERQUEST_OIDC_ADMIN_ROLE", None)
+        os.environ.pop("EULERQUEST_OIDC_SCOPES", None)
         os.environ.pop("MATHQUEST_ADMIN_USERS", None)
         db.execute("DELETE FROM meta WHERE key LIKE 'oidc_%'")
         server._RL._hits.clear()  # many logins from 127.0.0.1 in one run
@@ -678,6 +681,98 @@ class OidcTests(unittest.TestCase):
         _, user2, _ = self._login(sub="sub-unlink", username="fresh-name")
         self.assertNotEqual(int(user2["id"]), uid)
         self.assertEqual(user2["username"], "fresh-name")
+
+    # ---------------------------------------------------------------- admin via provider roles
+
+    ROLE_CLAIM = "urn:zitadel:iam:org:project:roles"
+    ROLE_SCOPE = "urn:zitadel:iam:org:project:roles"
+
+    def _admin_me(self, token):
+        status, me = self._json_request("GET", "/api/v1/me", token=token)
+        self.assertEqual(status, 200, me)
+        return me["user"]["is_admin"]
+
+    def test_admin_role_scope_is_requested_only_when_configured(self):
+        cfg = oidc.config()
+        self.assertNotIn(self.ROLE_SCOPE, cfg["scopes"].split())
+        _, params = self._start_login()
+        self.assertNotIn(self.ROLE_SCOPE, params["scope"].split())
+        os.environ["EULERQUEST_OIDC_ADMIN_ROLE"] = " eulerquest_admin , other "
+        cfg = oidc.config()
+        self.assertEqual(cfg["admin_roles"], ["eulerquest_admin", "other"])
+        self.assertIn(self.ROLE_SCOPE, cfg["scopes"].split())
+        _, params = self._start_login()
+        self.assertIn(self.ROLE_SCOPE, params["scope"].split())
+        # custom scope list keeps the role scope without duplicating it
+        os.environ["EULERQUEST_OIDC_SCOPES"] = "openid profile " + self.ROLE_SCOPE
+        cfg = oidc.config()
+        self.assertEqual(cfg["scopes"].split().count(self.ROLE_SCOPE), 1)
+
+    def test_role_claim_without_admin_role_env_grants_nothing(self):
+        token, user, _ = self._login(
+            sub="sub-role-off", username="role-off",
+            claims={self.ROLE_CLAIM: {"eulerquest_admin": {"org": "dom"}}},
+        )
+        self.assertFalse(self._admin_me(token))
+        status, _ = self._json_request("GET", "/api/v1/admin/users", token=token)
+        self.assertEqual(status, 403)
+        # the claim is stored on the identity, but no role is configured to match it
+        row = db.one("SELECT roles FROM oidc_identities WHERE subject=?", ("sub-role-off",))
+        self.assertEqual(row["roles"], "eulerquest_admin")
+
+    def test_admin_role_from_claim_and_revocation_on_next_login(self):
+        os.environ["EULERQUEST_OIDC_ADMIN_ROLE"] = "eulerquest_admin"
+        token, user, _ = self._login(
+            sub="sub-admin", username="role-admin",
+            claims={self.ROLE_CLAIM: {"eulerquest_admin": {"org": "dom"}, "eulerquest_user": {"org": "dom"}}},
+        )
+        self.assertTrue(self._admin_me(token))
+        status, data = self._json_request("GET", "/api/v1/admin/users", token=token)
+        self.assertEqual(status, 200, data)
+        self.assertIn("role-admin", data["admin_users"])
+        self.assertIn("role-admin", data["oidc_admin_users"])
+        # role removed at the provider: the next login clears it
+        token2, user2, _ = self._login(
+            sub="sub-admin", username="role-admin",
+            claims={self.ROLE_CLAIM: {"eulerquest_user": {"org": "dom"}}},
+        )
+        self.assertEqual(int(user2["id"]), int(user["id"]))
+        self.assertFalse(self._admin_me(token2))
+        status, _ = self._json_request("GET", "/api/v1/admin/users", token=token2)
+        self.assertEqual(status, 403)
+        self.assertNotIn("role-admin", oidc.role_admin_usernames())
+
+    def test_admin_role_only_matches_configured_keys(self):
+        os.environ["EULERQUEST_OIDC_ADMIN_ROLE"] = "eulerquest_admin"
+        token_normal, _, _ = self._login(
+            sub="sub-plain", username="role-plain",
+            claims={self.ROLE_CLAIM: {"eulerquest_user": {"org": "dom"}}},
+        )
+        self.assertFalse(self._admin_me(token_normal))
+        token_admin, _, _ = self._login(
+            sub="sub-admin2", username="role-admin2",
+            claims={self.ROLE_CLAIM: {"eulerquest_admin": {"org": "dom"}}},
+        )
+        self.assertTrue(self._admin_me(token_admin))
+        status, _ = self._json_request("GET", "/api/v1/admin/users", token=token_normal)
+        self.assertEqual(status, 403)
+
+    def test_link_with_admin_role_grants_admin_to_existing_account(self):
+        os.environ["EULERQUEST_OIDC_ADMIN_ROLE"] = "eulerquest_admin"
+        token, uid = self._register_local("role-linker")
+        self.assertFalse(self._admin_me(token))
+        params, _ = self._link_start(token)
+        target = self._finish_provider_callback(params, "sub-role-link",
+                                                extra={self.ROLE_CLAIM: {"eulerquest_admin": {}}})
+        self.assertEqual(target, "/#oidc_linked=1")
+        self.assertTrue(self._admin_me(token))
+        status, data = self._json_request("GET", "/api/v1/admin/users", token=token)
+        self.assertEqual(status, 200, data)
+        self.assertIn("role-linker", data["oidc_admin_users"])
+        # unlink drops the provider identity (and with it the role-derived admin)
+        status, _ = self._json_request("POST", "/api/v1/account/oidc/unlink", {}, token=token)
+        self.assertEqual(status, 200)
+        self.assertFalse(self._admin_me(token))
 
     def test_frontend_markers(self):
         with open(os.path.join(ROOT, "app", "static", "index.html"), encoding="utf-8") as fh:

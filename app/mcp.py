@@ -10,7 +10,7 @@ user_id, so no tool can read or write another player's data.
 """
 import json
 
-from . import admin, chat, db, engine
+from . import admin, chat, db, engine, oidc
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "eulerquest", "version": "0.2.0"}
@@ -149,7 +149,9 @@ def _call_tool(user, name, arguments):
         if not admin.is_admin(user):
             raise ValueError("admin access required (add the username to MATHQUEST_ADMIN_USERS)")
         if name == "admin_list_users":
-            return {"users": admin.list_users(), "admin_users": sorted(admin.admin_usernames())}
+            return {"users": admin.list_users(),
+                    "admin_users": sorted(set(admin.admin_usernames())
+                                          | set(oidc.role_admin_usernames()))}
         if name == "admin_delete_user":
             return admin.delete_user(arguments.get("username"), arguments.get("confirm"), user)
         if name == "admin_rename_user":

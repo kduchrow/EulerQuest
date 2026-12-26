@@ -77,6 +77,7 @@ new, separate account). Errors end on `/#oidc_error=failed` (provider/subject) o
 | `EULERQUEST_OIDC_LABEL` | (UI string) | Button label, e.g. `Mit Zitadel anmelden` |
 | `EULERQUEST_OIDC_REDIRECT_URI` | derived | Fixed callback URL. Default: `<scheme>://<Host>/auth/oidc/callback`, scheme from `X-Forwarded-Proto` (`https` only when the proxy sets it), otherwise `http` |
 | `EULERQUEST_OIDC_AUTO_PROVISION` | `1` | `0` = only already linked accounts may sign in |
+| `EULERQUEST_OIDC_ADMIN_ROLE` | – | comma separated provider role keys that grant admin (e.g. `eulerquest_admin`); adds the role scope to the request |
 
 `MATHQUEST_OIDC_*` works as the legacy spelling of every variable (env aliasing).
 
@@ -94,9 +95,13 @@ Create a project (e.g. `EulerQuest`) and a **Web** application:
   EulerQuest behind an HTTPS reverse proxy and keeping `devMode` off in production.
 - Example: STORM on the same Zitadel instance uses `http://172.20.5.120:8080/auth/callback` with
   `devMode: true`.
-- **Grant users the project:** create a project role (e.g. `eulerquest_user`) and assign it to every
-  user who should sign in (`POST /management/v1/users/{id}/grants`). Without a membership in the
-  project, Zitadel refuses to complete the authorization request (`membership not found`).
+- **Grant users the project:** create the project roles `eulerquest_user` (regular member) and
+  `eulerquest_admin` (admin, see below) and assign one to every user who should sign in
+  (`POST /management/v1/users/{id}/grants`). Without a membership in the project, Zitadel refuses
+  to complete the authorization request (`membership not found`).
+- **Role assertion:** for admins via provider roles the app needs the roles in the ID token —
+  set `idTokenRoleAssertion = true` on the app (and `projectRoleAssertion = true` on the project).
+  The app then requests the `urn:zitadel:iam:org:project:roles` scope automatically.
 
 Then set in EulerQuest:
 
@@ -109,6 +114,32 @@ EULERQUEST_OIDC_LABEL=Mit Zitadel anmelden
 
 Restart the container (`docker compose up -d`) — discovery and JWKS are cached in the `meta`
 table (24 h) and refreshed on demand.
+
+## Admins via provider roles
+
+EulerQuest has two kinds of admins — both are checked by `admin.is_admin()` and surface as
+`is_admin` in `GET /api/v1/me`:
+
+1. **Environment list** (always available): `EULERQUEST_ADMIN_USERS` — comma separated usernames.
+2. **Provider role** (managed in the IdP): set
+   `EULERQUEST_OIDC_ADMIN_ROLE=eulerquest_admin` (comma separated list allowed). The app then
+   requests the `urn:zitadel:iam:org:project:roles` scope and reads the claim of the same name from
+   the verified ID token (Zitadel maps role key → organisations, so the **keys** are the roles).
+
+How the role takes effect:
+
+- Every successful provider login (and every account link) stores the role keys of that login on
+  the `oidc_identities` row (`roles` column). `is_admin()` matches them against
+  `EULERQUEST_OIDC_ADMIN_ROLE`.
+- **Revocation:** remove the role grant in the IdP — the next SSO login overwrites the stored roles
+  and admin rights are gone (a session token issued earlier stays valid, but is no longer admin).
+  An immediately effective option is "Konto → Single Sign-on → Verknüpfung trennen": the identity
+  row is deleted and with it the role-derived admin.
+- Roles from env and from the provider are OR-ed; an account can be admin in both ways.
+- `GET /api/v1/admin/users` lists the union in `admin_users` and the role-derived ones separately
+  in `oidc_admin_users`.
+- Without `EULERQUEST_OIDC_ADMIN_ROLE` (or with OIDC off) role claims in the ID token are stored
+  but never grant anything.
 
 ## Endpoints
 
@@ -146,7 +177,8 @@ Created by `app/oidc.py:ensure_schema()` through the module schema list in `db.p
 - No provider-driven logout (`end_session_endpoint`) and no token refresh (the local session token
   has the usual `EULERQUEST_SESSION_DAYS` lifetime; signing in again through the provider if the
   provider session is still active is a single click).
-- No Zitadel project-role → admin mapping yet; admins remain `EULERQUEST_ADMIN_USERS`.
+- Provider roles are read at login time (see above); there is no live back-channel to the IdP, so
+  a revoked role applies from the next SSO login (or immediately after unlinking).
 - Behind the Home Assistant ingress the callback path includes the ingress prefix (`/api/hassio_ingress/<token>/…`),
   which is not supported by the derived redirect URI — use `EULERQUEST_OIDC_REDIRECT_URI` only where
   the prefix is stable, otherwise use the direct port as for PWA installs.
