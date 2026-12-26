@@ -36,14 +36,18 @@ through; the port is 8488.
 
 ## Prebuilt image (GHCR) & Unraid
 
-Every push to `main` builds the image via GitHub Actions
-(`.github/workflows/docker.yml`, tests first, then Buildx) and pushes it:
+Branch and tag pushes build the image via GitHub Actions
+(`.github/workflows/docker.yml`, tests first, then Buildx) and push it:
 
 ```
-ghcr.io/<owner>/eulerquest:latest        # always the latest main
-ghcr.io/<owner>/eulerquest:<short-sha>   # reproducible
-ghcr.io/<owner>/eulerquest:v0.1.0        # tag push (optional)
+ghcr.io/<owner>/eulerquest:latest        # main = latest release
+ghcr.io/<owner>/eulerquest:<version>     # release tag v<version>
+ghcr.io/<owner>/eulerquest:dev           # current dev branch
+ghcr.io/<owner>/eulerquest:nightly       # nightly snapshot of dev
+ghcr.io/<owner>/eulerquest:<short-sha>   # every build, reproducible
 ```
+
+Branch model and release flow: [AGENTS.md](../../AGENTS.md).
 
 **Unraid:** either the template (`unraid/eulerquest.xml`; Docker → Add Container → load template
 from URL) or the Docker Compose stack [`unraid/docker-compose.yml`](../../unraid/docker-compose.yml) for
