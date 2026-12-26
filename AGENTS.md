@@ -104,7 +104,9 @@ Merge policy:
 5. Tag on `main`: `git tag -a vX.Y.Z -m "EulerQuest X.Y.Z" && git push origin vX.Y.Z`.
    The tag push builds the release images (`X.Y.Z`, `latest`, `sha-<short>`).
 6. Merge `main` back into `dev`:
-   `git checkout dev && git merge --no-ff main && git push origin dev`.
+   `git checkout dev && git merge --no-ff main && git push origin dev`
+   (fast-forward is fine when `dev` has no own commits since the version branch
+   was cut). This keeps the version bump and release commit in `dev`.
 7. Delete `version/vX.Y.Z` after the back-merge.
 8. Deploy: production instances pull the new image tag; the Home Assistant add-on
    picks up the bumped `ha-addon/eulerquest/config.yaml`.
