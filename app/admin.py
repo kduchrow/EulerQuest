@@ -12,7 +12,7 @@ receipt (e.g. an auto-created chat-bridge ghost) can be hard-deleted.
 """
 import os
 
-from . import auth, db, ops
+from . import auth, db, oidc, ops
 
 
 def admin_usernames():
@@ -21,7 +21,12 @@ def admin_usernames():
 
 
 def is_admin(user):
-    return bool(user) and (user.get("username") or "").lower() in admin_usernames()
+    """Admin by username list (EULERQUEST_ADMIN_USERS) or by provider role (OIDC)."""
+    if not user:
+        return False
+    if (user.get("username") or "").lower() in admin_usernames():
+        return True
+    return oidc.role_admin(user.get("id"))
 
 
 def _user(username):

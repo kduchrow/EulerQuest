@@ -11,10 +11,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, i18n, ledger, matrix_bot, mcp,
-               mistakes, ops, prefs, relay, topics, trophies, wolfram, xp)
+               mistakes, oidc, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SERVER_VERSION = "0.19.0"
+SERVER_VERSION = "0.22.0"
 
 
 class _RateLimiter:
@@ -163,6 +163,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _redirect(self, location):
+        """302 without a body; never cache a redirect (it carries one-time codes)."""
+        self._send(302, b"", "text/plain; charset=utf-8", {"Location": location, "Cache-Control": "no-store"})
+
     def _json_body(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -224,6 +228,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(path[len("/static/"):])
             if path == "/api/v1/health":
                 return self._send(200, {"ok": True, "version": SERVER_VERSION})
+            if path == "/api/v1/auth/providers":
+                return self._send(200, {"oidc": oidc.providers()})
+            if path == "/auth/oidc/login":
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                if not _RL.allow(f"oidc-login:{_client_ip(self)}", 20, 60):
+                    raise ApiError("Zu viele Anmeldeversuche – bitte kurz warten", 429)
+                link_token = (query.get("link") or [""])[0]
+                link_user_id = None
+                if link_token:
+                    try:
+                        link_user_id = oidc.consume_link_token(link_token)
+                    except ValueError as exc:
+                        print("[oidc] link token rejected:", str(exc)[:120])
+                        return self._redirect("/#oidc_error=link")
+                try:
+                    target = oidc.begin_login(
+                        oidc.redirect_uri_for(self.headers.get("X-Forwarded-Proto"), self.headers.get("Host")),
+                        link_user_id=link_user_id,
+                    )
+                except Exception as exc:  # noqa: BLE001 - details stay in the log, not the browser
+                    print("[oidc] login start failed:", str(exc)[:160])
+                    return self._redirect("/#oidc_error=provider")
+                return self._redirect(target)
+            if path == "/auth/oidc/callback":
+                if not _RL.allow(f"oidc-callback:{_client_ip(self)}", 30, 60):
+                    return self._redirect("/#oidc_error=rate")
+                error = (query.get("error") or [""])[0]
+                code = (query.get("code") or [""])[0]
+                state = (query.get("state") or [""])[0]
+                if error or not code or not state:
+                    ops.audit("oidc", "oidc.callback", "aborted " + str(error)[:40])
+                    return self._redirect("/#oidc_error=denied")
+                try:
+                    kind, value, user = oidc.complete_callback(code, state)
+                except Exception as exc:  # noqa: BLE001 - never expose tokens or claims
+                    print("[oidc] callback failed:", str(exc)[:160])
+                    ops.audit("oidc", "oidc.callback", "failed")
+                    return self._redirect("/#oidc_error=failed")
+                if kind == "link":
+                    ops.audit(user, "oidc.link", "")
+                    return self._redirect("/#oidc_linked=1")
+                ops.audit(user, "oidc.login", "")
+                return self._redirect("/#oidc_code=" + urllib.parse.quote(value, safe=""))
             if path == "/api/v1/i18n":
                 user = auth.user_from_credential(_bearer_token(self))
                 saved = prefs.get(user["id"]) if user else {}
@@ -324,6 +372,9 @@ class Handler(BaseHTTPRequestHandler):
                     # peer URLs and error details are admin-only
                     friends = [{"name": f["name"]} for f in friends]
                 return self._send(200, {"friends": friends})
+            if path == "/api/v1/account/oidc":
+                user = _user_from_request(self)
+                return self._send(200, {"oidc": oidc.account_status(user)})
             if path == "/api/v1/keys":
                 user = _user_from_request(self)
                 return self._send(200, {"keys": auth.list_api_keys(user["id"])})
@@ -367,7 +418,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"users": admin.list_users(),
-                                        "admin_users": sorted(admin.admin_usernames())})
+                                        "admin_users": sorted(set(admin.admin_usernames())
+                                                              | set(oidc.role_admin_usernames())),
+                                        "oidc_admin_users": oidc.role_admin_usernames()})
             if path == "/api/v1/validators":
                 _user_from_request(self)
                 return self._send(200, {"validators": engine.validators(), "credit_daily_cap": ledger.CREDIT_DAILY_CAP})
@@ -415,6 +468,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"enabled": not engine.federation_private()})
+            if path == "/api/v1/admin/oidc":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                return self._send(200, oidc.admin_status())
             raise ApiError("Endpunkt nicht gefunden", 404)
         except ApiError as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -449,6 +507,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/v1/chat": ("chat", 240),
                 "/api/v1/answer": ("answer", 600),
                 "/api/v1/prefs": ("prefs", 240),
+                "/api/v1/oidc/exchange": ("oidc-exchange", 30),
                 "/mcp": ("mcp", 600),
                 "/api/v1/mcp": ("mcp", 600),
             }
@@ -465,6 +524,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/logout":
                 auth.revoke_token(_bearer_token(self))
                 return self._send(200, {"logged_out": True})
+            if path == "/api/v1/oidc/exchange":
+                token = oidc.exchange_code(_text(body.get("code"), 200, coerce=False))
+                return self._send(200, {"token": token}, extra_headers={"Cache-Control": "no-store"})
             if path == "/api/v1/account/password":
                 user = _user_from_request(self)
                 auth.change_password(
@@ -474,6 +536,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 ops.audit(user, "account.password", "")
                 return self._send(200, {"changed": True})
+            if path == "/api/v1/account/oidc/link":
+                user = _user_from_request(self)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                if not _RL.allow(f"oidc-link:{_client_ip(self)}", 10, 60):
+                    raise ApiError("Zu viele Anfragen – bitte kurz warten", 429)
+                token = oidc.create_link_token(user["id"])
+                ops.audit(user, "oidc.link.start", "")
+                return self._send(200, {"url": "auth/oidc/login?link=" + urllib.parse.quote(token, safe="")})
+            if path == "/api/v1/account/oidc/unlink":
+                user = _user_from_request(self)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                removed = oidc.unlink(user["id"])
+                ops.audit(user, "oidc.unlink", "removed=%d" % removed)
+                return self._send(200, {"linked": False, "removed": removed})
             if path == "/api/v1/practice":
                 user = _user_from_request(self)
                 return self._send(200, {"practice": engine.practice_new(user["id"])})
@@ -667,6 +745,41 @@ class Handler(BaseHTTPRequestHandler):
                 info = ops.create_backup()
                 ops.audit(user, "backup.create", info["name"])
                 return self._send(200, {"backup": info, "backups": ops.list_backups()})
+            if path == "/api/v1/admin/oidc/link":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                res = oidc.admin_link(_text(body.get("username"), 64, coerce=False),
+                                      _text(body.get("subject"), 200, coerce=False))
+                ops.audit(user, "admin.oidc.link", res["username"])
+                return self._send(200, res)
+            if path == "/api/v1/admin/oidc/unlink":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                name = _text(body.get("username"), 64, coerce=False).strip().lower()
+                target = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (name,))
+                if not target:
+                    raise ValueError("Benutzer nicht gefunden")
+                removed = oidc.unlink(target["id"])
+                ops.audit(user, "admin.oidc.unlink", "%s removed=%d" % (target["username"], removed))
+                return self._send(200, {"username": target["username"], "removed": removed})
+            if path == "/api/v1/admin/oidc/link-url":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                if not oidc.enabled():
+                    raise ApiError("OIDC ist nicht konfiguriert", 404)
+                name = _text(body.get("username"), 64, coerce=False).strip().lower()
+                target = db.one("SELECT * FROM users WHERE username=? AND deleted_at IS NULL", (name,))
+                if not target:
+                    raise ValueError("Benutzer nicht gefunden")
+                token = oidc.create_link_token(target["id"])
+                ops.audit(user, "admin.oidc.link_url", target["username"])
+                return self._send(200, {"username": target["username"],
+                                        "url": "auth/oidc/login?link=" + urllib.parse.quote(token, safe="")})
             if path == "/api/v1/admin/federation":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):

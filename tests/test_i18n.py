@@ -230,7 +230,7 @@ class I18nUiTests(unittest.TestCase):
                        'id="prefLang"', 'id="prefLevel"', 'id="langCard"',
                        'data-i18n="lang.language"', 'data-i18n="lang.level"',
                        "function t(", "function applyI18n(", "async function setLanguage(",
-                       "async function setLevel(", "async function initI18n(", "initI18n();",
+                       "async function setLevel(", "async function initI18n(", "initI18n().then(loadOidcProvider)",
                        "I18N_LEVEL_KEY", "/i18n/"):
             self.assertIn(marker, html, marker)
         # the old four-language model must be gone

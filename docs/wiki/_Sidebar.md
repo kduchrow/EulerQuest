@@ -4,6 +4,7 @@
 - [Installation](../INSTALL.md)
 - [Learning & gamification](learn.md)
 - [API (v1)](api.md)
+- [Single sign-on (OIDC)](oidc.md)
 - [Architecture](architecture.md)
 - [Federation & validation](federation.md)
 - [Relay & discovery](relay.md)
