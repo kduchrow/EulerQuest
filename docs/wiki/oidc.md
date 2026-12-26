@@ -42,7 +42,29 @@ Browser          EulerQuest server                      OpenID Provider
 - Subsequent logins reuse the account via `oidc_identities(issuer, subject)`.
 - **No automatic link to existing password accounts.** An existing account with the same username
   is never merged automatically (there is no email column to prove ownership) — the provider login
-  gets a new account instead. Linking an existing account is a manual admin/DB action.
+  gets a new account instead. Existing accounts are linked deliberately from the account page.
+
+## Linking an existing account
+
+A signed-in user with a local password account opens **Konto → Single Sign-on** and clicks
+*Mit Single Sign-on verknüpfen* (or *Link with single sign-on*). Behind it:
+
+1. `POST /api/v1/account/oidc/link` (Bearer token) returns `{"url": "auth/oidc/login?link=<token>"}`.
+   The link token is single use and valid for 2 minutes.
+2. The browser opens `/auth/oidc/login?link=<token>`: the token is consumed, a normal
+   authorization request starts, but the pending row is marked `mode = link` with the current
+   `user_id`.
+3. After the provider callback the verified `(issuer, subject)` is written to `oidc_identities`
+   for that user and the browser lands on `/#oidc_linked=1` (no new session token is issued —
+   the user is already signed in).
+4. From then on an SSO login with that subject signs in to the linked account. Password login
+   keeps working; the password is not removed.
+
+Guard rails: a subject that is already bound to another account is refused, and an account that
+is already linked to a different subject must be unlinked first (`POST /api/v1/account/oidc/unlink`
+removes the link of the signed-in user; after that the next SSO login with that subject creates a
+new, separate account). Errors end on `/#oidc_error=failed` (provider/subject) or
+`/#oidc_error=link` (link token invalid or expired).
 
 ## Configuration
 
@@ -93,9 +115,12 @@ table (24 h) and refreshed on demand.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/auth/providers` | `{"oidc": {"enabled": bool, "label": "…"}}` for the login screen |
-| GET | `/auth/oidc/login` | 302 to the provider (or 404 when OIDC is off) |
-| GET | `/auth/oidc/callback` | Provider redirect target: verifies and answers `302 /#oidc_code=…` |
+| GET | `/auth/oidc/login` | 302 to the provider (or 404 when OIDC is off); `?link=<token>` starts an account link |
+| GET | `/auth/oidc/callback` | Provider redirect target: verifies and answers `302 /#oidc_code=…` (or `/#oidc_linked=1`) |
 | POST | `/api/v1/oidc/exchange` | `{"code": "…"}` → `{"token": "…"}` (one-time code, 60 s) |
+| GET | `/api/v1/account/oidc` | logged-in: `{"oidc": {enabled, linked, label}}` |
+| POST | `/api/v1/account/oidc/link` | logged-in: start account linking → `{"url": "auth/oidc/login?link=…"}` |
+| POST | `/api/v1/account/oidc/unlink` | logged-in: remove the provider link → `{"linked": false, "removed": n}` |
 
 ## Rate limits
 
@@ -109,12 +134,15 @@ table (24 h) and refreshed on demand.
 | `oidc_pending` | `state` (PK), `nonce`, `verifier`, `redirect_uri`, `created_at` — 10 min TTL |
 | `oidc_identities` | `issuer`, `subject` (PK together), `user_id`, `created_at` |
 | `oidc_codes` | `code` (PK), `token`, `created_at` — 60 s TTL, deleted on first exchange |
+| `oidc_link_tokens` | `token` (PK), `user_id`, `created_at` — 120 s TTL, single use |
+| `oidc_pending.mode` / `.user_id` | `login` (default) or `link` (+ target account for link requests) |
 
 Created by `app/oidc.py:ensure_schema()` through the module schema list in `db.py`.
 
 ## Limits / possible follow-ups
 
-- No account linking UI yet (only provisioning + reuse by `sub`).
+- Linking is self-service only (a signed-in user links their own account); admins cannot link or
+  unlink on behalf of someone else yet.
 - No provider-driven logout (`end_session_endpoint`) and no token refresh (the local session token
   has the usual `EULERQUEST_SESSION_DAYS` lifetime; signing in again through the provider if the
   provider session is still active is a single click).

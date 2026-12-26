@@ -215,6 +215,15 @@
         </div>
         <div id="pwMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
       </div>
+      <div class="card hidden" id="oidcAccountCard">
+        <div class="lesson-title" data-i18n="account.oidc_title">🔐 Single Sign-on</div>
+        <p class="muted" style="font-size:13px" id="oidcAccountState"></p>
+        <div class="row" style="align-items:center">
+          <button class="small" id="oidcLinkBtn" onclick="oidcLinkStart()" data-i18n="account.oidc_link">Mit Single Sign-on verknüpfen</button>
+          <button class="ghost small" id="oidcUnlinkBtn" onclick="oidcUnlink()" data-i18n="account.oidc_unlink">Verknüpfung trennen</button>
+        </div>
+        <div id="oidcAccountMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      </div>
       <div class="card">
         <div class="lesson-title">✏️ Notizbrett</div>
         <p class="muted" style="font-size:13px">Gilt für deinen Account – auf jedem Gerät gleich.</p>
@@ -431,10 +440,18 @@ async function consumeOidcFragment() {
   const hash = location.hash || "";
   const ok = /^#oidc_code=(.+)$/.exec(hash);
   const err = /^#oidc_error=(.+)$/.exec(hash);
-  if (!ok && !err) return false;
+  const linked = /^#oidc_linked=/.exec(hash);
+  if (!ok && !err && !linked) return false;
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  if (linked) {
+    const msg = t("account.oidc_linked_ok", "Single Sign-on verknüpft.");
+    if ($("oidcAccountMsg")) $("oidcAccountMsg").textContent = msg;
+    return false;
+  }
   if (err) {
-    $("loginMsg").textContent = t("login.oidc_error", "Anmeldung über Single Sign-on hat nicht geklappt.");
+    const msg = t("login.oidc_error", "Anmeldung über Single Sign-on hat nicht geklappt.");
+    $("loginMsg").textContent = msg;
+    if ($("oidcAccountMsg")) $("oidcAccountMsg").textContent = msg;
     return false;
   }
   try {
@@ -447,6 +464,37 @@ async function consumeOidcFragment() {
     $("loginMsg").textContent = e.message;
     return false;
   }
+}
+
+async function loadOidcAccount() {
+  const card = $("oidcAccountCard");
+  if (!card) return;
+  try {
+    const data = await api("/account/oidc");
+    const o = data.oidc || {};
+    if (!o.enabled) { card.classList.add("hidden"); return; }
+    card.classList.remove("hidden");
+    $("oidcAccountState").textContent = o.linked
+      ? t("account.oidc_linked", "Mit Single Sign-on verknüpft.")
+      : t("account.oidc_not_linked", "Nicht mit Single Sign-on verknüpft.");
+    $("oidcLinkBtn").classList.toggle("hidden", !!o.linked);
+    $("oidcUnlinkBtn").classList.toggle("hidden", !o.linked);
+  } catch (e) { card.classList.add("hidden"); }
+}
+
+async function oidcLinkStart() {
+  try {
+    const data = await api("/account/oidc/link", { method: "POST", body: "{}" });
+    location.href = new URL(data.url, document.baseURI).href;
+  } catch (e) { $("oidcAccountMsg").textContent = e.message; }
+}
+
+async function oidcUnlink() {
+  try {
+    await api("/account/oidc/unlink", { method: "POST", body: "{}" });
+    $("oidcAccountMsg").textContent = t("account.oidc_unlinked", "Verknüpfung getrennt.");
+    loadOidcAccount();
+  } catch (e) { $("oidcAccountMsg").textContent = e.message; }
 }
 
 function mood(text) {
@@ -1661,7 +1709,7 @@ function showTab(name) {
   });
   if (name === "fortschritt") { loadLeaderboard(); loadValidators(); loadLedger(); loadExtras(); }
   if (name === "lernen") loadExtras();
-  if (name === "konto") { loadKeys(); loadFriends(); renderPrefsCard(); }
+  if (name === "konto") { loadKeys(); loadFriends(); renderPrefsCard(); loadOidcAccount(); }
 }
 function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

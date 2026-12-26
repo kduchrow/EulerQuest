@@ -164,7 +164,8 @@ EulerQuest can delegate login to an OpenID Provider such as Zitadel or Keycloak.
 Register the callback URI `http://<host>:8488/auth/oidc/callback` at the provider; plain-HTTP
 redirect URIs need `devMode=true` on the provider app (or put the instance behind HTTPS). The
 login screen then shows an SSO button; first sign-in creates a local account from the provider
-username. Details, flow and limits: [wiki: OpenID Connect login](wiki/oidc.md).
+username. Existing password accounts can be linked from **Konto → Single Sign-on**. Details, flow
+and limits: [wiki: OpenID Connect login](wiki/oidc.md).
 
 ## Backups and updates
 

@@ -184,6 +184,7 @@ class OidcTests(unittest.TestCase):
         os.environ["EULERQUEST_OIDC_AUTO_PROVISION"] = "1"
         os.environ.pop("MATHQUEST_ADMIN_USERS", None)
         db.execute("DELETE FROM meta WHERE key LIKE 'oidc_%'")
+        server._RL._hits.clear()  # many logins from 127.0.0.1 in one run
         FakeProvider.kid = "k1"
         FakeProvider.alg = "RS256"
         FakeProvider.lie_issuer = False
@@ -525,11 +526,166 @@ class OidcTests(unittest.TestCase):
         _, user, _ = self._login(sub="sub-noinfo", username="ignored", profile_in_userinfo=True)
         self.assertTrue(user["username"].startswith("spieler"), user["username"])
 
+    # ---------------------------------------------------------------- account linking
+
+    def _register_local(self, username):
+        status, data = self._json_request("POST", "/api/v1/register", {"username": username, "password": "localpw123"})
+        self.assertEqual(status, 201, data)
+        return data["token"], data["user_id"]
+
+    def _link_start(self, user_token):
+        status, data = self._json_request("POST", "/api/v1/account/oidc/link", {}, token=user_token)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["url"].startswith("auth/oidc/login?link="), data)
+        link_token = urllib.parse.parse_qs(urllib.parse.urlsplit(data["url"]).query)["link"][0]
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=" + urllib.parse.quote(link_token), follow=False)
+        self.assertEqual(status, 302, headers)
+        location = headers.get("Location") or headers.get("location")
+        self.assertNotIn("oidc_error", location)
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(location).query).items()}
+        pending = db.one("SELECT * FROM oidc_pending WHERE state=?", (params["state"],))
+        self.assertIsNotNone(pending)
+        return params, pending
+
+    def _finish_provider_callback(self, params, sub, extra=None):
+        FakeProvider.claims = {
+            "iss": self.issuer, "aud": CLIENT_ID, "sub": sub, "preferred_username": "provider-name",
+            "email": "provider@example.org", "exp": int(time.time()) + 600, "iat": int(time.time()),
+        }
+        if extra:
+            FakeProvider.claims.update(extra)
+        FakeProvider.nonce = params["nonce"]
+        status, headers, _ = self._request(
+            "GET", "/auth/oidc/callback?" + urllib.parse.urlencode({"code": "auth-code", "state": params["state"]}),
+            follow=False)
+        self.assertEqual(status, 302, headers)
+        return headers.get("Location") or headers.get("location")
+
+    def test_oidc_optional_password_login_unaffected(self):
+        # without OIDC config the instance is a plain password instance
+        for key in ("EULERQUEST_OIDC_ISSUER", "EULERQUEST_OIDC_CLIENT_ID"):
+            os.environ.pop(key, None)
+        token, uid = self._register_local("plainuser")
+        status, data = self._json_request("POST", "/api/v1/login", {"username": "plainuser", "password": "localpw123"})
+        self.assertEqual(status, 200, data)
+        status, me = self._json_request("GET", "/api/v1/me", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(me["user"]["username"], "plainuser")
+        status, data = self._json_request("GET", "/api/v1/account/oidc", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["oidc"], {"enabled": False, "linked": False, "label": ""})
+        for path in ("/api/v1/account/oidc/link", "/api/v1/account/oidc/unlink"):
+            status, _ = self._json_request("POST", path, {}, token=token)
+            self.assertEqual(status, 404, path)
+        # the web UI ships the SSO card hidden; the providers call tells the app it stays hidden
+        status, data = self._json_request("GET", "/api/v1/auth/providers")
+        self.assertEqual(data["oidc"]["enabled"], False)
+
+    def test_account_oidc_endpoints_require_login(self):
+        status, _ = self._json_request("GET", "/api/v1/account/oidc")
+        self.assertEqual(status, 401)
+        status, _ = self._json_request("POST", "/api/v1/account/oidc/link", {})
+        self.assertEqual(status, 401)
+        status, _ = self._json_request("POST", "/api/v1/account/oidc/unlink", {})
+        self.assertEqual(status, 401)
+
+    def test_link_existing_account_then_sso_reuses_it(self):
+        token, uid = self._register_local("linker")
+        status, data = self._json_request("GET", "/api/v1/account/oidc", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["oidc"]["enabled"], True)
+        self.assertEqual(data["oidc"]["linked"], False)
+        users_before = db.one("SELECT COUNT(*) AS n FROM users")["n"]
+
+        params, pending = self._link_start(token)
+        self.assertEqual(pending["mode"], "link")
+        self.assertEqual(int(pending["user_id"]), uid)
+        target = self._finish_provider_callback(params, "sub-link")
+        self.assertEqual(target, "/#oidc_linked=1")
+
+        identity = db.one("SELECT * FROM oidc_identities WHERE subject=?", ("sub-link",))
+        self.assertIsNotNone(identity)
+        self.assertEqual(int(identity["user_id"]), uid)
+        self.assertEqual(db.one("SELECT COUNT(*) AS n FROM users")["n"], users_before)
+        status, data = self._json_request("GET", "/api/v1/account/oidc", token=token)
+        self.assertEqual(data["oidc"]["linked"], True)
+
+        # the provider login now lands in the linked account instead of provisioning a new one
+        token2, user2, _ = self._login(sub="sub-link", username="ignored-name")
+        self.assertEqual(int(user2["id"]), uid)
+        self.assertEqual(user2["username"], "linker")
+        self.assertEqual(db.one("SELECT COUNT(*) AS n FROM users")["n"], users_before)
+        status, me = self._json_request("GET", "/api/v1/me", token=token2)
+        self.assertEqual(status, 200)
+        self.assertEqual(me["user"]["username"], "linker")
+
+    def test_link_token_is_single_use_and_can_expire(self):
+        token, uid = self._register_local("linktok")
+        status, data = self._json_request("POST", "/api/v1/account/oidc/link", {}, token=token)
+        raw = urllib.parse.parse_qs(urllib.parse.urlsplit(data["url"]).query)["link"][0]
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=" + urllib.parse.quote(raw), follow=False)
+        self.assertEqual(status, 302)
+        self.assertNotIn("oidc_error", headers.get("Location") or headers.get("location"))
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=" + urllib.parse.quote(raw), follow=False)
+        self.assertIn("oidc_error=link", headers.get("Location") or headers.get("location"))
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=nope", follow=False)
+        self.assertIn("oidc_error=link", headers.get("Location") or headers.get("location"))
+        db.execute("INSERT INTO oidc_link_tokens(token, user_id, created_at) VALUES(?,?,?)",
+                   ("old-link", uid, db.now() - oidc.LINK_TTL - 5))
+        status, headers, _ = self._request("GET", "/auth/oidc/login?link=old-link", follow=False)
+        self.assertIn("oidc_error=link", headers.get("Location") or headers.get("location"))
+
+    def test_link_conflict_subject_bound_elsewhere(self):
+        token_a, uid_a = self._register_local("linkconf-a")
+        token_b, uid_b = self._register_local("linkconf-b")
+        params, _ = self._link_start(token_a)
+        self.assertEqual(self._finish_provider_callback(params, "sub-owner"), "/#oidc_linked=1")
+        params, _ = self._link_start(token_b)
+        target = self._finish_provider_callback(params, "sub-owner")
+        self.assertIn("oidc_error=failed", target)
+        identity = db.one("SELECT * FROM oidc_identities WHERE subject=?", ("sub-owner",))
+        self.assertEqual(int(identity["user_id"]), uid_a)
+        self.assertIsNone(db.one("SELECT * FROM oidc_identities WHERE user_id=?", (uid_b,)))
+
+    def test_link_conflict_account_already_linked_and_idempotent(self):
+        token, uid = self._register_local("linkconf-c")
+        params, _ = self._link_start(token)
+        self.assertEqual(self._finish_provider_callback(params, "sub-first"), "/#oidc_linked=1")
+        # same subject again on the same account is idempotent
+        params, _ = self._link_start(token)
+        self.assertEqual(self._finish_provider_callback(params, "sub-first"), "/#oidc_linked=1")
+        # a second subject for the same account is refused
+        params, _ = self._link_start(token)
+        self.assertIn("oidc_error=failed", self._finish_provider_callback(params, "sub-second"))
+        rows = db.query("SELECT subject FROM oidc_identities WHERE user_id=?", (uid,))
+        self.assertEqual([r["subject"] for r in rows], ["sub-first"])
+
+    def test_unlink_then_provider_login_provisions_separate_account(self):
+        token, uid = self._register_local("unlinker")
+        params, _ = self._link_start(token)
+        self.assertEqual(self._finish_provider_callback(params, "sub-unlink"), "/#oidc_linked=1")
+        status, data = self._json_request("POST", "/api/v1/account/oidc/unlink", {}, token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["linked"], False)
+        self.assertEqual(data["removed"], 1)
+        self.assertIsNone(db.one("SELECT * FROM oidc_identities WHERE user_id=?", (uid,)))
+        status, data = self._json_request("GET", "/api/v1/account/oidc", token=token)
+        self.assertEqual(data["oidc"]["linked"], False)
+        # password login of the local account still works
+        status, data = self._json_request("POST", "/api/v1/login", {"username": "unlinker", "password": "localpw123"})
+        self.assertEqual(status, 200, data)
+        # without the link the same subject gets a fresh provisioned account
+        _, user2, _ = self._login(sub="sub-unlink", username="fresh-name")
+        self.assertNotEqual(int(user2["id"]), uid)
+        self.assertEqual(user2["username"], "fresh-name")
+
     def test_frontend_markers(self):
         with open(os.path.join(ROOT, "app", "static", "index.html"), encoding="utf-8") as fh:
             html = fh.read()
         for marker in ('id="oidcRow"', 'id="oidcBtn"', 'data-i18n="login.oidc"', "oidcLogin()",
-                       "consumeOidcFragment", '"/auth/providers"', "history.replaceState"):
+                       "consumeOidcFragment", '"/auth/providers"', "history.replaceState",
+                       'id="oidcAccountCard"', "oidcLinkStart()", "oidcUnlink()", '"/account/oidc"',
+                       "loadOidcAccount"):
             self.assertIn(marker, html, marker)
 
 

@@ -8,6 +8,12 @@ of a local password. The flow is deliberately small and self-contained:
                                   /#oidc_code=<one-time code>  (never the token)
     POST /api/v1/oidc/exchange -> one-time code -> local session token
 
+Existing local accounts can be linked to a provider identity from the account
+page: POST /api/v1/account/oidc/link hands out a short-lived link token, the
+browser starts GET /auth/oidc/login?link=<token>, and the callback stores
+(issuer, subject) -> user_id in ``oidc_identities`` (302 /#oidc_linked=1)
+instead of issuing a session. POST /api/v1/account/oidc/unlink removes it.
+
 Configuration (OIDC stays off unless ISSUER and CLIENT_ID are set):
 
     EULERQUEST_OIDC_ISSUER            issuer URL, e.g. https://auth.example.org
@@ -51,6 +57,7 @@ from . import auth, db
 
 PENDING_TTL = 600
 CODE_TTL = 60
+LINK_TTL = 120
 LEEWAY = 30
 DISCOVERY_TTL = 86400
 JWKS_TTL = 86400
@@ -65,6 +72,13 @@ CREATE TABLE IF NOT EXISTS oidc_pending (
     nonce TEXT NOT NULL,
     verifier TEXT NOT NULL,
     redirect_uri TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'login',
+    user_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS oidc_link_tokens (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
     created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS oidc_identities (
@@ -92,6 +106,11 @@ _USER_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 def ensure_schema():
     conn = db.connect()
     conn.executescript(SCHEMA)
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(oidc_pending)").fetchall()}
+    if "mode" not in cols:
+        conn.execute("ALTER TABLE oidc_pending ADD COLUMN mode TEXT NOT NULL DEFAULT 'login'")
+    if "user_id" not in cols:
+        conn.execute("ALTER TABLE oidc_pending ADD COLUMN user_id INTEGER")
     conn.commit()
 
 
@@ -371,8 +390,12 @@ def verify_id_token(token, cfg, nonce=None, now=None):
 
 # ---------------------------------------------------------------- login flow
 
-def begin_login(redirect_uri):
-    """Create state/nonce/PKCE verifier and return the provider authorize URL."""
+def begin_login(redirect_uri, link_user_id=None):
+    """Create state/nonce/PKCE verifier and return the provider authorize URL.
+
+    ``link_user_id`` marks the request as an account link for an already signed-in
+    user (the callback then binds the identity instead of issuing a session).
+    """
     cfg = config()
     if not cfg:
         raise ValueError("OIDC ist nicht konfiguriert")
@@ -382,9 +405,11 @@ def begin_login(redirect_uri):
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(48)
+    mode = "link" if link_user_id else "login"
     db.execute(
-        "INSERT INTO oidc_pending(state, nonce, verifier, redirect_uri, created_at) VALUES(?,?,?,?,?)",
-        (state, nonce, verifier, redirect_uri, now),
+        "INSERT INTO oidc_pending(state, nonce, verifier, redirect_uri, created_at, mode, user_id) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (state, nonce, verifier, redirect_uri, now, mode, link_user_id),
     )
     challenge = _b64u(hashlib.sha256(verifier.encode("ascii")).digest())
     params = {
@@ -425,6 +450,72 @@ def _new_username(claims):
         name = base[: 24 - len(suffix)] + suffix
         i += 1
     return name
+
+
+def create_link_token(user_id):
+    """Hand out a short-lived token that starts an account link for this user."""
+    now = db.now()
+    db.execute("DELETE FROM oidc_link_tokens WHERE created_at < ?", (now - LINK_TTL,))
+    token = secrets.token_urlsafe(24)
+    db.execute("INSERT INTO oidc_link_tokens(token, user_id, created_at) VALUES(?,?,?)",
+               (token, user_id, now))
+    return token
+
+
+def consume_link_token(token):
+    """Single-use: returns the user_id the link token was issued for."""
+    if not isinstance(token, str) or not token or len(token) > 200:
+        raise ValueError("Link-Token fehlt")
+    row = db.one("SELECT * FROM oidc_link_tokens WHERE token=?", (token,))
+    if not row:
+        raise ValueError("Link-Token ungültig")
+    cur = db.execute("DELETE FROM oidc_link_tokens WHERE token=?", (token,))
+    if cur.rowcount != 1:
+        raise ValueError("Link-Token ungültig")
+    if int(row["created_at"]) < db.now() - LINK_TTL:
+        raise ValueError("Link-Token abgelaufen")
+    return int(row["user_id"])
+
+
+def account_status(user):
+    """What the account page needs to show the SSO card."""
+    cfg = config()
+    if not cfg or not user:
+        return {"enabled": bool(cfg), "linked": False, "label": (cfg or {}).get("label", "")}
+    linked = bool(db.one("SELECT 1 AS x FROM oidc_identities WHERE issuer=? AND user_id=?",
+                         (cfg["issuer"], user["id"])))
+    return {"enabled": True, "linked": linked, "label": cfg["label"]}
+
+
+def link_identity(cfg, claims, user_id):
+    """Bind the verified subject to an existing local account (explicit link flow)."""
+    subject = str(claims.get("sub") or "").strip()
+    if not subject:
+        raise ValueError("OIDC id_token ohne sub")
+    user = db.one("SELECT id FROM users WHERE id=? AND deleted_at IS NULL", (user_id,))
+    if not user:
+        raise ValueError("Konto nicht gefunden")
+    existing = db.one("SELECT * FROM oidc_identities WHERE issuer=? AND subject=?",
+                      (cfg["issuer"], subject))
+    if existing:
+        if int(existing["user_id"]) == int(user_id):
+            return  # already linked to this account: idempotent
+        raise ValueError("Diese SSO-Identität gehört bereits zu einem anderen Konto")
+    other = db.one("SELECT * FROM oidc_identities WHERE issuer=? AND user_id=?",
+                   (cfg["issuer"], user_id))
+    if other:
+        raise ValueError("Dieses Konto ist bereits mit einer anderen SSO-Identität verknüpft")
+    db.execute("INSERT INTO oidc_identities(issuer, subject, user_id, created_at) VALUES(?,?,?,?)",
+               (cfg["issuer"], subject, user_id, db.now()))
+
+
+def unlink(user_id):
+    """Remove all provider links of this account (password login keeps working)."""
+    if not config():
+        raise ValueError("OIDC ist nicht konfiguriert")
+    cur = db.execute("DELETE FROM oidc_identities WHERE issuer=? AND user_id=?",
+                     (config()["issuer"], user_id))
+    return int(cur.rowcount or 0)
 
 
 def resolve_user(cfg, claims, access_token=None):
@@ -477,7 +568,10 @@ def resolve_user(cfg, claims, access_token=None):
 
 
 def complete_callback(code, state):
-    """Exchange the authorization code; returns (one-time code, user row)."""
+    """Exchange the authorization code.
+
+    Returns ("login", one_time_code, user) or ("link", None, user).
+    """
     cfg = config()
     if not cfg:
         raise ValueError("OIDC ist nicht konfiguriert")
@@ -503,13 +597,17 @@ def complete_callback(code, state):
     claims = verify_id_token(tokens["id_token"], cfg, nonce=row["nonce"])
     if tokens.get("access_token") and not isinstance(tokens["access_token"], str):
         raise ValueError("OIDC-Token-Antwort ungültig")
+    if row.get("mode") == "link":
+        link_identity(cfg, claims, int(row["user_id"]))
+        linked = db.one("SELECT * FROM users WHERE id=?", (int(row["user_id"]),))
+        return "link", None, linked
     user = resolve_user(cfg, claims, tokens.get("access_token") if isinstance(tokens.get("access_token"), str) else None)
     token = auth.issue_token(user["id"])
     one_time = secrets.token_urlsafe(24)
     now = db.now()
     db.execute("DELETE FROM oidc_codes WHERE created_at < ?", (now - CODE_TTL,))
     db.execute("INSERT INTO oidc_codes(code, token, created_at) VALUES(?,?,?)", (one_time, token, now))
-    return one_time, user
+    return "login", one_time, user
 
 
 def exchange_code(code):
