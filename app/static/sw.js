@@ -1,5 +1,5 @@
 // Minimal service worker: network-first, cached shell as offline fallback.
-const CACHE = "eulerquest-shell-v15";
+const CACHE = "eulerquest-shell-v16";
 const SHELL = [
   "/",
   "/static/app.css",

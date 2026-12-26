@@ -147,3 +147,26 @@ body.wb-open { overflow: hidden; }
 .growth-gallery .gg { flex: 0 0 96px; text-align: center; font-size: 11px; color: var(--muted); }
 .growth-gallery .gg svg { width: 92px; height: 92px; display: block; background: #0b0a1a; border-radius: 12px; border: 1px solid var(--line); }
 .wb-tools button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* --- 0.19.0: retry feedback inline + Stolperstein-Hinweise (issue #69) --- */
+@keyframes shake-x {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+.shake { animation: shake-x .45s ease-in-out; }
+input.invalid {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent);
+}
+.retry-feedback {
+  margin-top: 10px; border: 1px solid var(--bad); background: var(--panel);
+  border-radius: 10px; padding: 10px 12px; font-size: 14px;
+}
+.retry-feedback b { color: var(--bad); }
+.retry-hint { margin-top: 6px; color: var(--warn); line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) {
+  .shake { animation: none; }
+}

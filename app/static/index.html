@@ -522,7 +522,7 @@ function stageLessonHtml(lesson, lessons) {
   const isPrac = lesson.kind === "practice";
   const icons = KIND_ICONS, hints = KIND_HINTS;
   const dots = lesson.tasks.map((t) => {
-    const cls = !t.answered ? "" : (t.correct ? "done" : "miss");
+    const cls = t.answered ? (t.correct ? "done" : "miss") : ((t.attempts || 0) > 0 ? "miss" : "");
     return `<div class="dot ${cls}"></div>`;
   }).join("");
   let html = `<div class="card lesson flow-card">
@@ -552,12 +552,20 @@ function stageLessonHtml(lesson, lessons) {
   });
   const open = lesson.tasks.find(t => !t.answered);
   if (open) {
+    const retry = (open.attempts || 0) > 0;
+    const hint = (open.hint && open.hint.text) ? open.hint : null;
     html += `<div class="prompt">${escapeHtml(open.prompt)}</div>
       <div class="row" style="align-items:center">
-        <input id="ans-${lesson.id}" type="text" placeholder="Deine Antwort" onkeydown="if(event.key==='Enter')submit('${lesson.id}')">
-        <button onclick="submit('${lesson.id}')">Abgeben</button>
+        <input id="ans-${lesson.id}" class="${retry ? "invalid" : ""}" type="text" placeholder="Deine Antwort" value="${escapeHtml(retry ? (open.user_answer || "") : "")}" onkeydown="if(event.key==='Enter')submit('${lesson.id}')">
+        <button id="submit-${lesson.id}" onclick="submit('${lesson.id}')">Abgeben</button>
         <span class="muted" style="font-size:13px">Aufgabe ${open.seq}/${lesson.tasks.length}</span>
       </div>`;
+    if (retry) {
+      html += `<div class="retry-feedback" role="status" aria-live="polite">
+        <div><b>Noch nicht ganz.</b> Versuch es nochmal – du hast noch einen Versuch.</div>` +
+        (hint ? `<div class="retry-hint" data-hint-category="${escapeHtml(hint.category || "fallback")}">💡 ${escapeHtml(hint.text)}</div>` : "") +
+        `</div>`;
+    }
     if (BOARD_KINDS.includes(lesson.kind)) {
       const hasBoard = !!localStorage.getItem(wbKey(lesson.id));
       html += `<div class="row" style="margin-top:8px"><button class="ghost small" id="boardToggle" data-lesson="${lesson.id}" onclick="toggleBoard('${lesson.id}')">✏️ Notizbrett${hasBoard ? " (gespeichert)" : ""}</button></div>
@@ -1611,6 +1619,24 @@ function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function focusRetry(lessonId) {
+  // issue #69: inline retry feedback – shake the button, refocus the input, scroll the hint into view
+  const btn = $("submit-" + lessonId);
+  if (btn) {
+    btn.classList.add("shake");
+    const clearShake = () => btn.classList.remove("shake");
+    btn.addEventListener("animationend", clearShake, { once: true });
+    setTimeout(clearShake, 600);  // reduced-motion: animationend never fires
+  }
+  const input = $("ans-" + lessonId);
+  if (input) {
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+    if (input.select) input.select();
+  }
+  const fb = document.querySelector(".retry-feedback");
+  if (fb && fb.scrollIntoView) fb.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 async function submit(lessonId) {
   const input = $("ans-" + lessonId);
   const answer = input ? input.value.trim() : "";
@@ -1623,12 +1649,16 @@ async function submit(lessonId) {
       msg = "Euler: „Einheit fertig. " + (res.correct ? "Richtig! +" + res.points + " Punkte." : "") + "“";
     } else if (res.correct) {
       msg = "Euler: „Richtig! +" + res.points + " Punkte. Weiter so.“";
+    } else if (res.retry) {
+      msg = "Euler: „Noch nicht ganz – schau dir den Hinweis an.“";
     } else {
-      msg = "Euler: „Nicht ganz. Richtig wäre: " + res.expected + ". Schau dir den Rechenweg an.“";
+      const expected = (res.expected != null && res.expected !== "") ? res.expected : "die richtige Lösung";
+      msg = "Euler: „Nicht ganz. Richtig wäre: " + expected + ". Schau dir den Rechenweg an.“";
     }
     FLASH = { svg: res.outcome_svg || null, cert: (res.certificate && res.certificate.text) || null };
     await refreshAll();
     mood(res.outcome ? res.outcome : msg);
+    if (res.retry) focusRetry(lessonId);
     if (res.lesson_done) { try { await growthAfterLesson(beforeSeeds); } catch (e) { /* cosmetic */ } }
   } catch (e) {
     mood("Euler: „" + e.message + "“");
