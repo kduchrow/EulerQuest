@@ -6,7 +6,7 @@ import secrets
 import threading
 from zoneinfo import ZoneInfo
 
-from . import db, formulas, generators, ledger, xp
+from . import db, formulas, generators, hints, ledger, xp
 
 TZ = ZoneInfo(os.environ.get("MATHQUEST_TZ", "Europe/Berlin"))
 
@@ -118,7 +118,11 @@ def lesson_tasks(lesson_id, reveal_answers=False):
             "user_answer": r["user_answer"],
             "topic": r.get("topic"),
             "why": r.get("why") or generators.WHY.get(r.get("topic") or "", generators.WHY_FALLBACK),
+            "attempts": int(r.get("attempts") or 0),
         }
+        # issue #69: an open task after a wrong first attempt carries its Stolperstein hint
+        if r["correct"] is None and item["attempts"] >= 1:
+            item["hint"] = hints.for_task(r)
         if r["correct"] is not None or reveal_answers:
             item["explanation"] = r["explanation"]
             item["answer"] = r["answer"] if (r["correct"] is not None and not r["correct"]) else None
@@ -253,6 +257,8 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
         if task["served_at"]:
             elapsed_ms = max(0, (now_ts - int(task["served_at"])) * 1000)
         ok, normalized = generators.check_answer(task_meta, answer)
+        hint = hints.for_task(task_meta, lesson_kind=lesson["kind"])
+        hint_category = hint["category"] if hint else None
         # one retry: a wrong first attempt keeps the task open and explains the way
         if not ok and int(task.get("attempts") or 0) == 0:
             db.execute(
@@ -269,6 +275,8 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
                 "retry": True,
                 "lesson_done": False,
                 "remaining": task["seq"],
+                "hint": hint,
+                "hint_category": hint_category,
             }
         # XP comes from the pure engine (xp.py) so peers can recompute it.
         points = xp.task_xp(lesson["kind"], lesson["level"], ok, attempted=True, elapsed_ms=elapsed_ms)
@@ -287,7 +295,7 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
                 from . import mistakes as mistakes_mod
                 mistakes_mod.record(
                     user_id, task, level=lesson["level"], topic=task.get("topic"),
-                    why=task.get("why"), now=now_ts,
+                    why=task.get("why"), now=now_ts, hint_category=hint_category,
                 )
             except Exception:  # noqa: BLE001 - the notebook must never break answering
                 pass
@@ -314,6 +322,8 @@ def submit_answer(user_id, lesson_id, answer, seq=None):
             "retry": False,
             "lesson_done": remaining is None,
             "remaining": None if remaining is None else remaining["seq"],
+            "hint": hint,
+            "hint_category": hint_category,
             "freeze_used": bool(day_info.get("freeze_used")),
             "achievements": day_info.get("achievements", []),
             "certificate": day_info.get("certificate"),

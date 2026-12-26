@@ -73,7 +73,7 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("eulerquest-shell-v15", sw)
+        self.assertIn("eulerquest-shell-v16", sw)
 
     def test_relay_mesh_ui_markers_in_admin(self):
         _, html = self._fetch("/static/admin.html")

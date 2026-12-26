@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS mistakes (
     level INTEGER NOT NULL DEFAULT 1,
     topic TEXT,
     why TEXT,
+    hint_category TEXT,
     box INTEGER NOT NULL DEFAULT 0,
     first_wrong_at INTEGER NOT NULL,
     due_at INTEGER NOT NULL,
@@ -39,6 +40,10 @@ INTERVALS = (2, 7, 30)
 def ensure_schema():
     conn = db.connect()
     conn.executescript(SCHEMA)
+    # issue #69: additive column for old databases (PRAGMA-guarded ALTER)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(mistakes)").fetchall()}
+    if "hint_category" not in cols:
+        conn.execute("ALTER TABLE mistakes ADD COLUMN hint_category TEXT")
     conn.commit()
 
 
@@ -68,7 +73,7 @@ def _meta_dict(meta):
     return loaded if isinstance(loaded, dict) else {}
 
 
-def record(user_id, task, level=1, topic=None, why=None, now=None):
+def record(user_id, task, level=1, topic=None, why=None, now=None, hint_category=None):
     """Remember a wrong task. Upsert by (user_id, prompt, answer) -> row id."""
     now_ts = db.now() if now is None else int(now)
     prompt = task["prompt"]
@@ -79,12 +84,15 @@ def record(user_id, task, level=1, topic=None, why=None, now=None):
     due_at = now_ts + INTERVALS[0] * DAY
     db.execute(
         "INSERT INTO mistakes(user_id, prompt, answer, kind, meta, explanation, level, topic, why, "
-        "box, first_wrong_at, due_at, last_attempt_at, cleared) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,NULL,0) "
+        "hint_category, box, first_wrong_at, due_at, last_attempt_at, cleared) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,NULL,0) "
         "ON CONFLICT(user_id, prompt, answer) DO UPDATE SET "
         "kind=excluded.kind, meta=excluded.meta, explanation=excluded.explanation, "
         "level=excluded.level, topic=excluded.topic, why=excluded.why, "
+        "hint_category=excluded.hint_category, "
         "box=0, due_at=excluded.due_at, last_attempt_at=NULL, cleared=0",
-        (user_id, prompt, answer, kind, meta, explanation, int(level or 1), topic, why, now_ts, due_at),
+        (user_id, prompt, answer, kind, meta, explanation, int(level or 1), topic, why,
+         hint_category, now_ts, due_at),
     )
     row = db.one(
         "SELECT id FROM mistakes WHERE user_id=? AND prompt=? AND answer=?",
