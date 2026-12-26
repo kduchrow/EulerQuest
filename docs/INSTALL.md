@@ -8,6 +8,7 @@ step. Pick whichever hosting option fits your household.
 - [Unraid](#unraid)
 - [Plain Python](#plain-python)
 - [After installing](#after-installing-register-first-user-admin-pwa-federation)
+- [Single sign-on (OIDC)](#single-sign-on-oidc)
 - [Backups and updates](#backups-and-updates)
 - [Troubleshooting](#troubleshooting)
 
@@ -145,6 +146,25 @@ unit of your choice. Open `http://localhost:8488/`.
    your instance(s) at it.
 6. **XP validation:** receipts stay `pending` until peers confirm them; with a single server
    the instance confirms locally.
+
+## Single sign-on (OIDC)
+
+EulerQuest can delegate login to an OpenID Provider such as Zitadel or Keycloak. Off by default; set:
+
+| Variable | Meaning |
+|---|---|
+| `EULERQUEST_OIDC_ISSUER` | issuer URL, e.g. `https://auth.example.org` |
+| `EULERQUEST_OIDC_CLIENT_ID` | OIDC client id |
+| `EULERQUEST_OIDC_CLIENT_SECRET` | optional; set for a confidential client (`client_secret_basic`), omit for a public PKCE-only client |
+| `EULERQUEST_OIDC_LABEL` | optional button label, e.g. `Mit Zitadel anmelden` |
+| `EULERQUEST_OIDC_SCOPES` | default `openid profile email` |
+| `EULERQUEST_OIDC_REDIRECT_URI` | optional fixed callback URL (default derived from the request Host) |
+| `EULERQUEST_OIDC_AUTO_PROVISION` | `0` = only already linked accounts may sign in |
+
+Register the callback URI `http://<host>:8488/auth/oidc/callback` at the provider; plain-HTTP
+redirect URIs need `devMode=true` on the provider app (or put the instance behind HTTPS). The
+login screen then shows an SSO button; first sign-in creates a local account from the provider
+username. Details, flow and limits: [wiki: OpenID Connect login](wiki/oidc.md).
 
 ## Backups and updates
 

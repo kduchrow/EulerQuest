@@ -98,6 +98,9 @@
       <button onclick="doAuth(false)" data-i18n="login.submit">Einloggen</button>
       <button class="ghost" onclick="doAuth(true)" data-i18n="login.register">Registrieren</button>
     </div>
+    <div class="row hidden" id="oidcRow" style="align-items:center;margin-top:8px">
+      <button class="ghost" id="oidcBtn" type="button" onclick="oidcLogin()" data-i18n="login.oidc">Mit Single Sign-on anmelden</button>
+    </div>
     <div id="loginMsg" class="bad" style="margin-top:10px"></div>
   </div>
 
@@ -399,6 +402,51 @@ function logout() {
   localStorage.removeItem("mq_token");
   $("app").classList.add("hidden");
   $("loginCard").classList.remove("hidden");
+}
+
+// ---------------------------------------------------------------- OIDC / single sign-on
+let OIDC = { enabled: false, label: "" };
+
+async function loadOidcProvider() {
+  try {
+    const data = await fetch(API + "/auth/providers").then((r) => r.json());
+    OIDC = (data && data.oidc) || OIDC;
+  } catch (e) { /* provider metadata is optional */ }
+  const btn = $("oidcBtn");
+  if (!btn) return;
+  if (OIDC.enabled) {
+    if (OIDC.label) { btn.removeAttribute("data-i18n"); btn.textContent = OIDC.label; }
+    else btn.textContent = t("login.oidc", "Mit Single Sign-on anmelden");
+    $("oidcRow").classList.remove("hidden");
+  } else {
+    $("oidcRow").classList.add("hidden");
+  }
+}
+
+function oidcLogin() {
+  location.href = new URL("auth/oidc/login", document.baseURI).href;
+}
+
+async function consumeOidcFragment() {
+  const hash = location.hash || "";
+  const ok = /^#oidc_code=(.+)$/.exec(hash);
+  const err = /^#oidc_error=(.+)$/.exec(hash);
+  if (!ok && !err) return false;
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  if (err) {
+    $("loginMsg").textContent = t("login.oidc_error", "Anmeldung über Single Sign-on hat nicht geklappt.");
+    return false;
+  }
+  try {
+    const data = await api("/oidc/exchange", { method: "POST", body: JSON.stringify({ code: decodeURIComponent(ok[1]) }) });
+    TOKEN = data.token;
+    localStorage.setItem("mq_token", TOKEN);
+    $("loginMsg").textContent = "";
+    return true;
+  } catch (e) {
+    $("loginMsg").textContent = e.message;
+    return false;
+  }
 }
 
 function mood(text) {
@@ -2000,8 +2048,8 @@ if (!MQ_INGRESS && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
-initI18n();
-if (TOKEN) refreshAll();
+initI18n().then(loadOidcProvider);
+consumeOidcFragment().then((signedIn) => { if (TOKEN || signedIn) refreshAll(); });
 renderBlitz();
 </script>
 </body>

@@ -8,6 +8,7 @@ and [docs/INSTALL.md](../INSTALL.md); these pages cover the details.
 
 - [Learning & gamification](learn.md) — daily units, XP/streak, missions, duels, blitz, webhooks, whiteboard
 - [API (v1)](api.md) — HTTP JSON API: auth, endpoints, parameters
+- [Single sign-on (OIDC)](oidc.md) — login via an OpenID Provider (Zitadel, Keycloak, …)
 - [Architecture](architecture.md) — processes, modules, data flow, schema
 - [Federation, validation & checkpoints](federation.md) — friend servers, peer verification, witness credits
 - [Relay cluster & discovery](relay.md) — reachability without a public IP
