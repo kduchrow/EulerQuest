@@ -244,6 +244,35 @@ def _refresh_jwks(cfg):
     return jwks
 
 
+def _userinfo(doc, access_token, expected_sub):
+    """Fetch userinfo for claims the ID token does not carry (e.g. preferred_username).
+
+    Returns {} when the provider has no userinfo endpoint or the request fails; a response
+    for a different subject is a hard error (OIDC Core 5.3.4).
+    """
+    url = doc.get("userinfo_endpoint") if isinstance(doc, dict) else None
+    if not access_token or not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        return {}
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + access_token,
+                                               "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            raw = resp.read(MAX_BODY + 1)
+    except Exception:  # noqa: BLE001 - userinfo is optional, login still works without it
+        return {}
+    if len(raw) > MAX_BODY:
+        return {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if str(data.get("sub") or "") != str(expected_sub):
+        raise ValueError("OIDC-Userinfo gehört zu einer anderen sub")
+    return data
+
+
 def _select_key(jwks, kid):
     keys = []
     for key in (jwks or {}).get("keys", []):
@@ -398,7 +427,7 @@ def _new_username(claims):
     return name
 
 
-def resolve_user(cfg, claims):
+def resolve_user(cfg, claims, access_token=None):
     """Map an ID-token subject to a local user; provision one if allowed."""
     subject = str(claims.get("sub") or "").strip()
     if not subject:
@@ -414,6 +443,15 @@ def resolve_user(cfg, claims):
         return row
     if not cfg["auto_provision"]:
         raise ValueError("Für diese Anmeldung gibt es kein lokales Konto")
+    if access_token and not claims.get("preferred_username") and not claims.get("email"):
+        # Some providers (e.g. Zitadel by default) keep profile claims out of the ID
+        # token and serve them from the userinfo endpoint instead.
+        extra = _userinfo(_discovery(cfg), access_token, subject)
+        if extra:
+            claims = dict(claims)
+            for key in ("preferred_username", "email"):
+                if extra.get(key) and not claims.get(key):
+                    claims[key] = extra[key]
     username = _new_username(claims)
     now = db.now()
     try:
@@ -465,7 +503,7 @@ def complete_callback(code, state):
     claims = verify_id_token(tokens["id_token"], cfg, nonce=row["nonce"])
     if tokens.get("access_token") and not isinstance(tokens["access_token"], str):
         raise ValueError("OIDC-Token-Antwort ungültig")
-    user = resolve_user(cfg, claims)
+    user = resolve_user(cfg, claims, tokens.get("access_token") if isinstance(tokens.get("access_token"), str) else None)
     token = auth.issue_token(user["id"])
     one_time = secrets.token_urlsafe(24)
     now = db.now()

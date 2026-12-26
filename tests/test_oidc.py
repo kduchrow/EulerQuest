@@ -81,6 +81,9 @@ class FakeProvider:
     jwks_calls = 0
     token_status = 200
     nonce = None
+    userinfo = {}
+    userinfo_calls = 0
+    userinfo_status = 200
 
 
 class ProviderHandler(BaseHTTPRequestHandler):
@@ -109,7 +112,13 @@ class ProviderHandler(BaseHTTPRequestHandler):
                 "id_token_signing_alg_values_supported": ["RS256"],
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none", "client_secret_basic"],
+                "userinfo_endpoint": base + "/userinfo",
             })
+        if self.path == "/userinfo":
+            FakeProvider.userinfo_calls += 1
+            if FakeProvider.userinfo_status != 200:
+                return self._json(FakeProvider.userinfo_status, {"error": "unavailable"})
+            return self._json(200, FakeProvider.userinfo)
         if self.path == "/keys":
             FakeProvider.jwks_calls += 1
             return self._json(200, {"keys": [{
@@ -184,6 +193,9 @@ class OidcTests(unittest.TestCase):
         FakeProvider.form = {}
         FakeProvider.auth_header = ""
         FakeProvider.nonce = None
+        FakeProvider.userinfo = {}
+        FakeProvider.userinfo_calls = 0
+        FakeProvider.userinfo_status = 200
 
     def tearDown(self):
         for key, value in self._env.items():
@@ -222,16 +234,22 @@ class OidcTests(unittest.TestCase):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
         return location, {k: v[0] for k, v in query.items()}
 
-    def _login(self, sub="sub-1", username="oidc-tester", claims=None):
+    def _login(self, sub="sub-1", username="oidc-tester", claims=None, profile_in_userinfo=False):
         """Drive the full flow and return (token, user_row, exchange_code)."""
         location, params = self._start_login()
         self.assertEqual(urllib.parse.urlsplit(location).path, "/authorize")
         pending = db.one("SELECT * FROM oidc_pending WHERE state=?", (params["state"],))
         self.assertIsNotNone(pending)
         FakeProvider.claims = dict({
-            "iss": self.issuer, "aud": CLIENT_ID, "sub": sub, "preferred_username": username,
-            "email": username + "@example.org", "exp": int(time.time()) + 600, "iat": int(time.time()),
+            "iss": self.issuer, "aud": CLIENT_ID, "sub": sub,
+            "exp": int(time.time()) + 600, "iat": int(time.time()),
         })
+        if profile_in_userinfo:
+            FakeProvider.userinfo = {"sub": sub, "preferred_username": username,
+                                     "email": username + "@example.org", "name": "Test"}
+        else:
+            FakeProvider.claims["preferred_username"] = username
+            FakeProvider.claims["email"] = username + "@example.org"
         if claims:
             FakeProvider.claims.update(claims)
         FakeProvider.nonce = None  # filled from the pending row below
@@ -474,6 +492,38 @@ class OidcTests(unittest.TestCase):
         target = headers.get("Location") or headers.get("location")
         self.assertIn("oidc_error=failed", target)
         self.assertNotIn("token", target.lower())
+
+    def test_profile_claims_from_userinfo_when_id_token_has_none(self):
+        # Zitadel (default): ID token carries only sub/amr/... — profile comes from userinfo
+        token, user, _ = self._login(sub="sub-ui", username="hermes-oidc-test", profile_in_userinfo=True)
+        self.assertEqual(user["username"], "hermes-oidc-test")
+        self.assertEqual(FakeProvider.userinfo_calls, 1)
+        status, me = self._json_request("GET", "/api/v1/me", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(me["user"]["username"], "hermes-oidc-test")
+        # a second login reuses the account and needs no userinfo call
+        token2, user2, _ = self._login(sub="sub-ui", username="whatever", profile_in_userinfo=True)
+        self.assertEqual(user["id"], user2["id"])
+        self.assertEqual(FakeProvider.userinfo_calls, 1)
+
+    def test_userinfo_sub_mismatch_is_rejected(self):
+        FakeProvider.userinfo = {"sub": "someone-else", "preferred_username": "evil"}
+        _, params = self._start_login()
+        FakeProvider.claims = {"iss": self.issuer, "aud": CLIENT_ID, "sub": "sub-mismatch",
+                               "exp": int(time.time()) + 600, "iat": int(time.time())}
+        FakeProvider.nonce = params["nonce"]
+        status, headers, _ = self._request(
+            "GET", "/auth/oidc/callback?" + urllib.parse.urlencode({"code": "c", "state": params["state"]}),
+            follow=False)
+        self.assertEqual(status, 302)
+        self.assertIn("oidc_error=failed", headers.get("Location") or headers.get("location"))
+        self.assertIsNone(db.one("SELECT * FROM oidc_identities WHERE subject=?", ("sub-mismatch",)))
+        self.assertIsNone(db.one("SELECT * FROM users WHERE username=?", ("evil",)))
+
+    def test_userinfo_failure_falls_back_to_default_name(self):
+        FakeProvider.userinfo_status = 500
+        _, user, _ = self._login(sub="sub-noinfo", username="ignored", profile_in_userinfo=True)
+        self.assertTrue(user["username"].startswith("spieler"), user["username"])
 
     def test_frontend_markers(self):
         with open(os.path.join(ROOT, "app", "static", "index.html"), encoding="utf-8") as fh:

@@ -35,6 +35,10 @@ Browser          EulerQuest server                      OpenID Provider
   email local part, then `spieler`), sanitized to `[a-z0-9_-]{2,24}`, collisions get a numeric
   suffix. Names listed in `EULERQUEST_ADMIN_USERS` are never handed out by provisioning.
   The account has no password — it can only sign in via the provider.
+- Providers may keep profile claims out of the ID token (Zitadel does by default): when
+  `preferred_username` and `email` are both missing, the server asks the provider's
+  `userinfo_endpoint` with the fresh access token. A `sub` that does not match the ID token is
+  rejected; an unavailable userinfo endpoint just falls back to the default name.
 - Subsequent logins reuse the account via `oidc_identities(issuer, subject)`.
 - **No automatic link to existing password accounts.** An existing account with the same username
   is never merged automatically (there is no email column to prove ownership) — the provider login
@@ -68,6 +72,9 @@ Create a project (e.g. `EulerQuest`) and a **Web** application:
   EulerQuest behind an HTTPS reverse proxy and keeping `devMode` off in production.
 - Example: STORM on the same Zitadel instance uses `http://172.20.5.120:8080/auth/callback` with
   `devMode: true`.
+- **Grant users the project:** create a project role (e.g. `eulerquest_user`) and assign it to every
+  user who should sign in (`POST /management/v1/users/{id}/grants`). Without a membership in the
+  project, Zitadel refuses to complete the authorization request (`membership not found`).
 
 Then set in EulerQuest:
 
