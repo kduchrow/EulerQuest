@@ -2,10 +2,12 @@ name: tests + docker image
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev, nightly]
     tags: ["v*"]
   pull_request:
-    branches: [main]
+    branches: [main, dev, nightly, "version/**", "hotfix/**"]
+  schedule:
+    - cron: "0 1 * * *"   # nightly snapshot of dev (after tests)
   workflow_dispatch:
 
 permissions:
@@ -27,8 +29,28 @@ jobs:
           python3 scripts/e2e_federation.py
           python3 scripts/e2e_consensus.py
 
+  nightly-sync:
+    # Fast-forward `nightly` to `dev` once a day, only after the tests passed.
+    needs: tests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Fast-forward nightly to dev
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git fetch origin nightly
+          git push origin HEAD:refs/heads/nightly
+
   docker:
     needs: tests
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +69,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/eulerquest
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
+            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}
             type=sha,format=short
             type=semver,pattern={{version}}
       # On pull requests the image is built but NOT pushed (no registry side effects).

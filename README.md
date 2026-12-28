@@ -82,6 +82,11 @@ public surface is renamed, internals stay compatible (API paths, database file, 
 `EULERQUEST_*` env vars are preferred, the legacy `MATHQUEST_*` names still work —
 details in [Name history](docs/wiki/name-history.md).
 
+## Contributing
+
+Branch model, release workflow and the rules for contributors and AI agents:
+[AGENTS.md](AGENTS.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
