@@ -10,8 +10,8 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (admin, auth, blitz, chat, db, duels, engine, formulas, growth, i18n, ledger, matrix_bot, mcp,
-               mistakes, oidc, ops, prefs, relay, topics, trophies, wolfram, xp)
+from . import (admin, auth, blitz, chat, db, debugbundle, duels, engine, formulas, growth, i18n, ledger,
+               matrix_bot, mcp, mistakes, oidc, ops, prefs, relay, topics, trophies, wolfram, xp)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SERVER_VERSION = "0.23.0"
@@ -452,6 +452,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not admin.is_admin(user):
                     raise ApiError("Admin-Rechte erforderlich", 403)
                 return self._send(200, {"audit": ops.audit_list(100)})
+            if path == "/api/v1/admin/debug-bundle":
+                user = _user_from_request(self)
+                if not admin.is_admin(user):
+                    raise ApiError("Admin-Rechte erforderlich", 403)
+                data = debugbundle.build_bundle()
+                ops.audit(user, "debug.bundle", f"{len(data)} bytes")
+                name = "eulerquest-debug-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + ".zip"
+                return self._send(200, data, "application/zip",
+                                  {"Content-Disposition": f'attachment; filename="{name}"',
+                                   "Cache-Control": "no-store"})
             if path == "/api/v1/admin/verify-status":
                 user = _user_from_request(self)
                 if not admin.is_admin(user):

@@ -28,6 +28,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import urllib.parse
 import uuid
 
@@ -35,6 +36,21 @@ from . import db
 
 _state = {"thread": None, "loop": None, "client": None, "error": None}
 _state_lock = threading.Lock()
+_last_log = {"key": None, "at": 0.0}
+
+
+def log_event(message):
+    """Write a relay lifecycle line to the app log (never payload contents).
+
+    Identical messages within a minute are throttled so a dead relay cannot
+    flood the log; the first hint of every distinct error still appears.
+    """
+    text = " ".join(str(message).split())[:300]
+    now = time.monotonic()
+    if text == _last_log["key"] and now - _last_log["at"] < 60:
+        return
+    _last_log.update(key=text, at=now)
+    print("[relay]", text, flush=True)
 
 _PATH_OPS = {
     "/api/v1/federation/export": "federation/export",
@@ -171,6 +187,7 @@ def _dispatch(payload):
         if op == "ping":
             return {"pong": payload.get("nonce")}
     except Exception as exc:  # noqa: BLE001 - a remote request must never kill the relay thread
+        log_event(f"task error op={op or '?'}: {str(exc)[:160]}")
         return {"error": str(exc)[:200]}
     return {"error": "unknown op"}
 
@@ -189,6 +206,8 @@ class _Client:
 
     def request_stop(self):
         """Ask the run loop to close the socket and exit (used when switching relays)."""
+        if not self._stop:
+            log_event("stopping relay connection")
         self._stop = True
         ws = self.ws
         if ws is not None:
@@ -225,6 +244,8 @@ class _Client:
                     self.last_error = None
                     _state["error"] = None
                     backoff = 0.5
+                    log_event(f"connected to {urllib.parse.urlparse(self.url).hostname or 'relay'}"
+                              f" (relay_id={first.get('relay_id') or '?'})")
                     async for raw in ws:
                         try:
                             msg = json.loads(raw)
@@ -236,9 +257,13 @@ class _Client:
             except Exception as exc:  # noqa: BLE001 - reconnect forever
                 self.last_error = str(exc)[:200]
                 _state["error"] = self.last_error
+                log_event(f"connection error: {self.last_error}")
             finally:
+                was_connected = self.connected
                 self.connected = False
                 self.ws = None
+                if was_connected and not self._stop:
+                    log_event("disconnected from relay")
                 for fut in list(self._pending.values()):
                     if not fut.done():
                         fut.set_exception(ConnectionError("relay connection lost"))
@@ -261,14 +286,16 @@ class _Client:
 
     async def _handle_task(self, msg):
         payload = msg.get("payload")
+        op = payload.get("op") if isinstance(payload, dict) else None
         try:
             res = await asyncio.to_thread(_dispatch, payload)
         except Exception as exc:  # noqa: BLE001
+            log_event(f"task failed op={op or '?'}: {str(exc)[:160]}")
             res = {"error": str(exc)[:200]}
         try:
             await self._send({"type": "task_result", "id": msg.get("id"), "to": msg.get("from"), "payload": res})
-        except Exception:  # noqa: BLE001 - connection gone; caller times out
-            pass
+        except Exception as exc:  # noqa: BLE001 - connection gone; caller times out
+            log_event(f"task reply failed op={op or '?'}: {str(exc)[:160]}")
 
     async def call(self, payload, expect_type, timeout=5.0):
         await self._send(payload)
@@ -322,6 +349,7 @@ def start():
             import websockets  # noqa: F401
         except Exception as exc:  # noqa: BLE001
             _state["error"] = f"websockets not installed: {exc}"[:200]
+            log_event("relay unavailable: websockets not installed")
             return False
         loop = asyncio.new_event_loop()
         client = _Client(relay_url())
@@ -333,6 +361,7 @@ def start():
                 loop.run_until_complete(client.run())
             except Exception as exc:  # noqa: BLE001
                 _state["error"] = str(exc)[:200]
+                log_event(f"relay loop stopped: {_state['error']}")
 
         t = threading.Thread(target=runner, name="mq-relay", daemon=True)
         _state["thread"] = t

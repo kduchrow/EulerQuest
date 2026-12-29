@@ -73,7 +73,7 @@ class UiLayoutTests(unittest.TestCase):
                        "body.wb-open { overflow: hidden"):
             self.assertIn(marker, css, marker)
         _, sw = self._fetch("/sw.js")
-        self.assertIn("eulerquest-shell-v16", sw)
+        self.assertIn("eulerquest-shell-v17", sw)
 
     def test_relay_mesh_ui_markers_in_admin(self):
         _, html = self._fetch("/static/admin.html")
@@ -83,7 +83,9 @@ class UiLayoutTests(unittest.TestCase):
                        "function addRelayFriend(", "/relay/config", "/relay/discoverable", "/relay/directory",
                        'id="relayRequireSecret"', 'id="relayInviteUrl"', 'id="relayDirect"',
                        "function saveRelayRequireSecret(", "function rotateRelaySecret(", "function connectByRelayId(",
-                       "/relay/require-secret", "/relay/secret", "function pollRelayConnected("):
+                       "/relay/require-secret", "/relay/secret", "function pollRelayConnected(",
+                       'id="debugBundleBox"', 'id="debugBundleBtn"', "function downloadDebugBundle(",
+                       "/admin/debug-bundle", "a.download ="):
             self.assertIn(marker, html, marker)
         # the user-facing page no longer carries the admin relay controls
         _, idx = self._fetch("/")
