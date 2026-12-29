@@ -106,6 +106,10 @@
           </div>
           <div id="relayUrlMsg" class="muted" style="font-size:13px;margin-top:6px"></div>
           <div id="relayChoices" class="row" style="gap:6px;margin-top:8px"></div>
+          <div id="debugBundleBox" class="hidden row" style="align-items:center;gap:8px;margin-top:12px">
+            <button class="ghost small" id="debugBundleBtn" onclick="downloadDebugBundle()">🐞 Debug-Paket herunterladen</button>
+            <span id="debugBundleMsg" class="muted" style="font-size:12px"></span>
+          </div>
         </div>
         <div style="margin-top:12px">
           <div class="row" style="align-items:center">
@@ -393,6 +397,8 @@ function renderRelayCard() {
 
   const adm = $("relayAdmin");
   if (adm) adm.classList.toggle("hidden", !isAdminUser());
+  const dbg = $("debugBundleBox");
+  if (dbg) dbg.classList.toggle("hidden", !isAdminUser());
   const direct = $("relayDirectRow");
   if (direct) direct.classList.toggle("hidden", !isAdminUser());
   const chk = $("relayDiscoverable");
@@ -499,6 +505,33 @@ function copyInvite() {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(inv.value).then(done).catch(() => { inv.select(); document.execCommand("copy"); done(); });
   } else { inv.select(); document.execCommand("copy"); done(); }
+}
+
+async function downloadDebugBundle() {
+  const msg = $("debugBundleMsg");
+  if (msg) msg.textContent = "Sammle Diagnose…";
+  try {
+    const headers = {};
+    if (TOKEN) headers["Authorization"] = "Bearer " + TOKEN;
+    const res = await fetch(API + "/admin/debug-bundle", { headers });
+    if (!res.ok) {
+      let err = "HTTP " + res.status;
+      try { const data = await res.json(); if (data && data.error) err = data.error; } catch (e) { /* no JSON body */ }
+      throw new Error(err);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = cd.match(/filename="([^"]+)"/);
+    const name = m ? m[1] : "eulerquest-debug.zip";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (msg) msg.textContent = "✓ Debug-Paket heruntergeladen.";
+    loadAudit();
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  }
 }
 
 async function connectByRelayId() {
